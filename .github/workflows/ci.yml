@@ -6,9 +6,12 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       SPRING_PROFILES_ACTIVE: test
 
@@ -38,7 +41,12 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build with Gradle
-        run: ./gradlew clean build
+        # Give Maven Central's HTTP 429s more time to clear before Gradle gives up.
+        run: >-
+          ./gradlew
+          -Dorg.gradle.internal.repository.max.tentatives=4
+          -Dorg.gradle.internal.repository.initial.backoff=10000
+          clean build
 
       - name: Build success message
         run: |

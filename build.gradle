@@ -1,3 +1,13 @@
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        // Patch Commons Lang on the Spring Boot plugin classpath (CVE-2025-48924).
+        classpath 'org.apache.commons:commons-lang3:3.18.0'
+    }
+}
+
 plugins {
     id 'java'
     id 'org.springframework.boot' version '4.1.4'
