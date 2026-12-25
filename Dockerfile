@@ -2,21 +2,21 @@
 # Multi-stage Dockerfile for Spring Boot application
 
 # ---- Build Stage ----
-FROM gradle:8.5-jdk21 AS builder
+FROM eclipse-temurin:21-jdk-alpine AS builder
 WORKDIR /app
 
 # Copy build configuration first (leverages Docker layer caching)
-COPY build.gradle settings.gradle ./
+COPY gradlew build.gradle settings.gradle ./
 COPY gradle ./gradle
 
 # Pre-fetch dependencies (won't fail build if something is unresolved yet)
-RUN gradle --no-daemon dependencies || true
+RUN ./gradlew --no-daemon dependencies || true
 
 # Copy application source
 COPY src ./src
 
 # Build the bootable jar (skip tests for container build speed; run tests in CI)
-RUN gradle --no-daemon bootJar -x test
+RUN ./gradlew --no-daemon bootJar -x test
 
 # ---- Runtime Stage ----
 FROM eclipse-temurin:21-jre-alpine AS runtime

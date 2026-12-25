@@ -1,6 +1,5 @@
 package com.flashcardgroup.flashcard_backend.security;
 
-import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,8 +35,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (StringUtils.hasText(authHeader) && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
             try {
-                Claims claims = jwtService.parseToken(token);
-                Long userId = Long.valueOf(claims.getSubject());
+                Long userId = Long.valueOf(jwtService.parseToken(token).getSubject());
                 // No roles for now; principal holds userId
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(userId, null, null);

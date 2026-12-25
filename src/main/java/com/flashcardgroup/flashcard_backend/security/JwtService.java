@@ -1,14 +1,13 @@
 package com.flashcardgroup.flashcard_backend.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
+import com.auth0.jwt.JWT;
+import com.auth0.jwt.JWTVerifier;
+import com.auth0.jwt.algorithms.Algorithm;
+import com.auth0.jwt.interfaces.DecodedJWT;
 
-import java.security.Key;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Date;
+import java.util.Base64;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -16,7 +15,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class JwtService {
 
-    private final Key key;
+    private final Algorithm algorithm;
+    private final JWTVerifier verifier;
 
     public JwtService(@Value("${jwt.secret}") String secret) {
         if (secret == null || secret.isBlank()) {
@@ -25,28 +25,27 @@ public class JwtService {
         // Allow both base64 and raw secrets
         byte[] secretBytes;
         try {
-            secretBytes = Decoders.BASE64.decode(secret);
+            secretBytes = Base64.getDecoder().decode(secret.strip());
         } catch (IllegalArgumentException e) {
-            secretBytes = secret.getBytes();
+            secretBytes = secret.getBytes(StandardCharsets.UTF_8);
         }
-        this.key = Keys.hmacShaKeyFor(secretBytes);
+        if (secretBytes.length < 32) {
+            throw new IllegalArgumentException("JWT_SECRET must contain at least 32 decoded bytes");
+        }
+        this.algorithm = Algorithm.HMAC256(secretBytes);
+        this.verifier = JWT.require(algorithm).withClaimPresence("exp").ignoreIssuedAt().build();
     }
 
     public String generateToken(Long userId, long ttlSeconds) {
         Instant now = Instant.now();
-        return Jwts.builder()
-                .setSubject(String.valueOf(userId))
-                .setIssuedAt(Date.from(now))
-                .setExpiration(Date.from(now.plusSeconds(ttlSeconds)))
-                .signWith(key, SignatureAlgorithm.HS256)
-                .compact();
+        return JWT.create()
+                .withSubject(String.valueOf(userId))
+                .withIssuedAt(now)
+                .withExpiresAt(now.plusSeconds(ttlSeconds))
+                .sign(algorithm);
     }
 
-    public Claims parseToken(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
+    public DecodedJWT parseToken(String token) {
+        return verifier.verify(token);
     }
 }

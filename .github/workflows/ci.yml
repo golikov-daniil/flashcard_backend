@@ -48,30 +48,30 @@ jobs:
           ls -lh build/libs/*.jar
           echo "======================================"
 
-      - name: Copy jar to EC2
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-        run: |
-          echo "$EC2_SSH_KEY" > key.pem
-          chmod 600 key.pem
+      # - name: Copy jar to EC2
+      #   env:
+      #     EC2_HOST: ${{ secrets.EC2_HOST }}
+      #     EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      #   run: |
+      #     echo "$EC2_SSH_KEY" > key.pem
+      #     chmod 600 key.pem
+      #
+      #     echo "Uploading build/libs/app.jar to EC2..."
+      #
+      #     scp -o StrictHostKeyChecking=no -i key.pem \
+      #       build/libs/app.jar ubuntu@$EC2_HOST:/opt/myapp/app.jar
 
-          echo "Uploading build/libs/app.jar to EC2..."
-
-          scp -o StrictHostKeyChecking=no -i key.pem \
-            build/libs/app.jar ubuntu@$EC2_HOST:/opt/myapp/app.jar
-
-      - name: Restart app service on EC2
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-        run: |
-          echo "$EC2_SSH_KEY" > key.pem
-          chmod 600 key.pem
-
-          ssh -o StrictHostKeyChecking=no -i key.pem ubuntu@$EC2_HOST "
-            sudo systemctl daemon-reload
-            sudo systemctl restart myapp.service
-            sudo systemctl status myapp.service --no-pager
-          "
+      # - name: Restart app service on EC2
+      #   env:
+      #     EC2_HOST: ${{ secrets.EC2_HOST }}
+      #     EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      #   run: |
+      #     echo "$EC2_SSH_KEY" > key.pem
+      #     chmod 600 key.pem
+      #
+      #     ssh -o StrictHostKeyChecking=no -i key.pem ubuntu@$EC2_HOST "
+      #       sudo systemctl daemon-reload
+      #       sudo systemctl restart myapp.service
+      #       sudo systemctl status myapp.service --no-pager
+      #     "
 

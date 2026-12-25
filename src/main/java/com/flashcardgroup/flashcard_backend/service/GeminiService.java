@@ -1,7 +1,7 @@
 package com.flashcardgroup.flashcard_backend.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.flashcardgroup.flashcard_backend.dto.LookupDTO;
 import com.google.genai.Client;
 import com.google.genai.types.GenerateContentResponse;
@@ -146,7 +146,7 @@ public class GeminiService {
             Map<String, String> translations = new LinkedHashMap<>();
             if (jsonNode.has("Translations") && jsonNode.get("Translations").isObject()) {
                 JsonNode t = jsonNode.get("Translations");
-                t.fields().forEachRemaining(entry -> {
+                t.properties().forEach(entry -> {
                     JsonNode v = entry.getValue();
                     translations.put(entry.getKey(), (v == null || v.isNull()) ? "" : v.asText());
                 });
