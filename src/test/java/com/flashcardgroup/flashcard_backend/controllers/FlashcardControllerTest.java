@@ -6,7 +6,14 @@ import com.flashcardgroup.flashcard_backend.model.Deck;
 import com.flashcardgroup.flashcard_backend.model.User;
 import com.flashcardgroup.flashcard_backend.service.DataService;
 import com.flashcardgroup.flashcard_backend.service.ImageStorageService;
-import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import software.amazon.awssdk.core.exception.SdkClientException;
+
+import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(FlashcardController.class)
@@ -45,42 +53,18 @@ class FlashcardControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @BeforeEach
-    void setUp() {
-        // Reset the mocks before each test to avoid interference between tests
-        reset(dataService, imageStorageService);
-    }
+    private final Authentication owner = new UsernamePasswordAuthenticationToken(1L, null);
 
     // Test data setup methods
-    private Flashcard createMockFlashcard(Integer cardId, Integer deckId, String front, String back, Integer stage) {
+    private Flashcard createMockFlashcard(Integer deckId, String front, String back, Integer stage) {
         Flashcard flashcard = new Flashcard();
-        flashcard.setCardId(cardId);
         flashcard.setFront(front);
         flashcard.setBack(back);
         flashcard.setStage(stage);
         flashcard.setLastReviewed(System.currentTimeMillis() / 1000);
 
-        Deck deck = new Deck();
-        deck.setDeckId(deckId);
-        flashcard.setDeck(deck);
-
+        flashcard.setDeckId(deckId);
         return flashcard;
-    }
-
-    private Deck createMockDeck(Integer deckId, Integer userId, String name, String description) {
-        Deck deck = new Deck();
-        deck.setDeckId(deckId);
-        deck.setName(name);
-        deck.setDescription(description);
-
-        // Initialize flashcards set to avoid null pointer when cardCount is calculated
-        deck.setFlashcards(Collections.emptySet());
-
-        User user = new User();
-        user.setUserId(userId);
-        deck.setUser(user);
-
-        return deck;
     }
 
     private User createMockUser(Integer userId, String username) {
@@ -96,191 +80,158 @@ class FlashcardControllerTest {
     void getReviewableCards_success() throws Exception {
         Integer deckId = 1;
         List<Flashcard> mockCards = Arrays.asList(
-                createMockFlashcard(1, deckId, "Hello", "Bonjour", 2),
-                createMockFlashcard(2, deckId, "Goodbye", "Au revoir", 1)
+                createMockFlashcard(deckId, "Hello", "Bonjour", 2),
+                createMockFlashcard(deckId, "Goodbye", "Au revoir", 1)
         );
 
-        when(dataService.getReviewableCards(deckId)).thenReturn(mockCards);
+        when(dataService.getReviewableCards(deckId, 1L)).thenReturn(mockCards);
 
-        mockMvc.perform(get("/reviewable-cards/{deckId}", deckId))
+        mockMvc.perform(get("/reviewable-cards/{deckId}", deckId).principal(owner))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$.length()").value(2));
                 // Rely on DTO mapping correctness; field names are validated elsewhere
 
-        verify(dataService, times(1)).getReviewableCards(deckId);
+        verify(dataService, times(1)).getReviewableCards(deckId, 1L);
     }
 
     @Test
     @DisplayName("GET /reviewable-cards/{deckId} returns empty list when no reviewable cards")
     void getReviewableCards_emptyList() throws Exception {
         Integer deckId = 1;
-        when(dataService.getReviewableCards(deckId)).thenReturn(Collections.emptyList());
+        when(dataService.getReviewableCards(deckId, 1L)).thenReturn(Collections.emptyList());
 
-        mockMvc.perform(get("/reviewable-cards/{deckId}", deckId))
+        mockMvc.perform(get("/reviewable-cards/{deckId}", deckId).principal(owner))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$.length()").value(0));
 
-        verify(dataService, times(1)).getReviewableCards(deckId);
+        verify(dataService, times(1)).getReviewableCards(deckId, 1L);
     }
 
     @Test
     @DisplayName("GET /reviewable-cards/{deckId} handles service exception")
     void getReviewableCards_serviceException() throws Exception {
         Integer deckId = 1;
-        when(dataService.getReviewableCards(deckId)).thenThrow(new RuntimeException("Database connection failed"));
+        when(dataService.getReviewableCards(deckId, 1L)).thenThrow(SdkClientException.create("Database error"));
 
-        mockMvc.perform(get("/reviewable-cards/{deckId}", deckId))
+        mockMvc.perform(get("/reviewable-cards/{deckId}", deckId).principal(owner))
                 .andExpect(status().isInternalServerError())
-                .andExpect(content().string("Error retrieving cards: Database connection failed"));
+                .andExpect(jsonPath("$.error").value("Storage request failed"));
 
-        verify(dataService, times(1)).getReviewableCards(deckId);
+        verify(dataService, times(1)).getReviewableCards(deckId, 1L);
     }
 
-    // Tests for updateCard endpoint
-    @Test
-    @DisplayName("POST /update-card updates flashcard when remembered")
-    void updateCard_rememberedTrue_increasesStage() throws Exception {
-        Long cardId = 1L;
-        Flashcard mockCard = createMockFlashcard(1, 1, "Hello", "Bonjour", 3);
+    @ParameterizedTest
+    @CsvSource({"3,true,4", "3,false,2", "6,true,6", "1,false,1"})
+    void updateCardUsesBoundedStageAndUnixSeconds(int stage, boolean remembered, int expected) throws Exception {
+        Flashcard card = createMockFlashcard(1, "Hello", "Bonjour", stage);
+        long before = Instant.now().getEpochSecond();
+        when(dataService.getFlashcard(1, "Bonjour", 1L)).thenReturn(Optional.of(card));
+        when(dataService.updateFlashcardReview(eq(card), eq(expected), anyLong(), eq(1L))).thenReturn(true);
 
-        Map<String, Object> payload = Map.of(
-                "CardID", cardId.toString(),
-                "Remembered", true
-        );
-
-        when(dataService.getFlashcardById(cardId)).thenReturn(Optional.of(mockCard));
-        when(dataService.addFlashcard(any(Flashcard.class))).thenReturn(mockCard);
-
-        mockMvc.perform(post("/update-card")
+        mockMvc.perform(post("/update-card").principal(owner)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(payload)))
+                        .content(objectMapper.writeValueAsString(Map.of("DeckID", 1, "Back", "Bonjour", "Remembered", remembered))))
                 .andExpect(status().isOk())
                 .andExpect(content().string("Flashcard updated successfully."));
 
-        verify(dataService, times(1)).getFlashcardById(cardId);
-        verify(dataService, times(1)).addFlashcard(argThat(card ->
-                card.getStage().equals(4) && // Stage increased from 3 to 4
-                        card.getLastReviewed() > 0
-        ));
+        long after = Instant.now().getEpochSecond();
+        verify(dataService).updateFlashcardReview(eq(card), eq(expected),
+                longThat(time -> time >= before && time <= after), eq(1L));
     }
 
     @Test
-    @DisplayName("POST /update-card updates flashcard when not remembered")
-    void updateCard_rememberedFalse_decreasesStage() throws Exception {
-        Long cardId = 1L;
-        Flashcard mockCard = createMockFlashcard(1, 1, "Hello", "Bonjour", 3);
-
-        Map<String, Object> payload = Map.of(
-                "CardID", cardId.toString(),
-                "Remembered", false
-        );
-
-        when(dataService.getFlashcardById(cardId)).thenReturn(Optional.of(mockCard));
-        when(dataService.addFlashcard(any(Flashcard.class))).thenReturn(mockCard);
-
-        mockMvc.perform(post("/update-card")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isOk())
-                .andExpect(content().string("Flashcard updated successfully."));
-
-        verify(dataService, times(1)).getFlashcardById(cardId);
-        verify(dataService, times(1)).addFlashcard(argThat(card ->
-                card.getStage().equals(2) // Stage decreased from 3 to 2
-        ));
+    void existingCardWithImageIsRejectedBeforeUpload() throws Exception {
+        when(dataService.ownsDeck(1, 1L)).thenReturn(true);
+        when(dataService.getFlashcard(1, "Schön", 1L))
+                .thenReturn(Optional.of(createMockFlashcard(1, "Beautiful", "Schön", 2)));
+        mockMvc.perform(multipart("/flashcards")
+                        .file(new MockMultipartFile("image", "test.png", "image/png", new byte[]{1}))
+                        .param("DeckID", "1").param("Front", "Beautiful").param("Back", "Schön")
+                        .principal(owner))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(imageStorageService);
+        verify(dataService, never()).addFlashcard(any(), anyLong());
     }
 
     @Test
-    @DisplayName("POST /update-card caps stage at maximum value 6")
-    void updateCard_stageCapAtMaximum() throws Exception {
-        Long cardId = 1L;
-        Flashcard mockCard = createMockFlashcard(1, 1, "Hello", "Bonjour", 6);
+    void sortKeyLimitCountsUtf8BytesOnBothCreateAndReview() throws Exception {
+        String valid = "ü".repeat(512);
+        String tooLong = valid + "x";
+        mockMvc.perform(multipart("/flashcards").principal(owner)
+                        .param("DeckID", "1").param("Front", "Word").param("Back", tooLong))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/update-card").principal(owner).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("DeckID", 1, "Back", tooLong, "Remembered", false))))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(dataService);
 
-        Map<String, Object> payload = Map.of(
-                "CardID", cardId.toString(),
-                "Remembered", true
-        );
+        when(dataService.ownsDeck(1, 1L)).thenReturn(true);
+        when(dataService.addFlashcard(any(), eq(1L))).thenReturn(true);
+        mockMvc.perform(multipart("/flashcards").principal(owner)
+                        .param("DeckID", "1").param("Front", "Word").param("Back", valid))
+                .andExpect(status().isCreated());
+    }
 
-        when(dataService.getFlashcardById(cardId)).thenReturn(Optional.of(mockCard));
-        when(dataService.addFlashcard(any(Flashcard.class))).thenReturn(mockCard);
-
-        mockMvc.perform(post("/update-card")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isOk());
-
-        verify(dataService, times(1)).addFlashcard(argThat(card ->
-                card.getStage().equals(6) // Stage stays at 6
-        ));
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"DeckID\":1,\"Back\":\"apple\"}",
+            "{\"DeckID\":1,\"Remembered\":false}",
+            "{\"Back\":\"apple\",\"Remembered\":true}",
+            "{\"DeckID\":1,\"Back\":\"  \",\"Remembered\":true}"
+    })
+    void reviewRequiresAResultAndCompleteKey(String payload) throws Exception {
+        mockMvc.perform(post("/update-card").principal(owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(dataService);
     }
 
     @Test
-    @DisplayName("POST /update-card caps stage at minimum value 1")
-    void updateCard_stageCapAtMinimum() throws Exception {
-        Long cardId = 1L;
-        Flashcard mockCard = createMockFlashcard(1, 1, "Hello", "Bonjour", 1);
-
-        Map<String, Object> payload = Map.of(
-                "CardID", cardId.toString(),
-                "Remembered", false
-        );
-
-        when(dataService.getFlashcardById(cardId)).thenReturn(Optional.of(mockCard));
-        when(dataService.addFlashcard(any(Flashcard.class))).thenReturn(mockCard);
-
-        mockMvc.perform(post("/update-card")
+    void updateCardRejectsAStaleReview() throws Exception {
+        Flashcard card = createMockFlashcard(1, "Hello", "Bonjour", 3);
+        when(dataService.getFlashcard(1, "Bonjour", 1L)).thenReturn(Optional.of(card));
+        when(dataService.updateFlashcardReview(eq(card), eq(4), anyLong(), eq(1L))).thenReturn(false);
+        mockMvc.perform(post("/update-card").principal(owner)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isOk());
-
-        verify(dataService, times(1)).addFlashcard(argThat(card ->
-                card.getStage().equals(1) // Stage stays at 1
-        ));
+                        .content(objectMapper.writeValueAsString(Map.of("DeckID", 1, "Back", "Bonjour", "Remembered", true))))
+                .andExpect(status().isConflict());
     }
 
     @Test
     @DisplayName("POST /update-card returns 404 when flashcard not found")
     void updateCard_flashcardNotFound() throws Exception {
-        Long cardId = 999L;
-        Map<String, Object> payload = Map.of(
-                "CardID", cardId.toString(),
-                "Remembered", true
-        );
+        var payload = Map.of("DeckID", 1, "Back", "Bonjour", "Remembered", true);
 
-        when(dataService.getFlashcardById(cardId)).thenReturn(Optional.empty());
+        when(dataService.getFlashcard(1, "Bonjour", 1L)).thenReturn(Optional.empty());
 
-        mockMvc.perform(post("/update-card")
+        mockMvc.perform(post("/update-card").principal(owner)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(payload)))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string("Flashcard not found."));
 
-        verify(dataService, times(1)).getFlashcardById(cardId);
-        verify(dataService, never()).addFlashcard(any());
+        verify(dataService, times(1)).getFlashcard(1, "Bonjour", 1L);
+        verify(dataService, never()).updateFlashcardReview(any(), anyInt(), anyLong(), anyLong());
     }
 
     @Test
     @DisplayName("POST /update-card handles service exception")
     void updateCard_serviceException() throws Exception {
-        Long cardId = 1L;
-        Map<String, Object> payload = Map.of(
-                "CardID", cardId.toString(),
-                "Remembered", true
-        );
+        var payload = Map.of("DeckID", 1, "Back", "Bonjour", "Remembered", true);
 
-        when(dataService.getFlashcardById(cardId)).thenThrow(new RuntimeException("Database error"));
+        when(dataService.getFlashcard(1, "Bonjour", 1L)).thenThrow(SdkClientException.create("Database error"));
 
-        mockMvc.perform(post("/update-card")
+        mockMvc.perform(post("/update-card").principal(owner)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(payload)))
                 .andExpect(status().isInternalServerError())
-                .andExpect(content().string("Error updating flashcard: Database error"));
+                .andExpect(jsonPath("$.error").value("Storage request failed"));
 
-        verify(dataService, times(1)).getFlashcardById(cardId);
+        verify(dataService, times(1)).getFlashcard(1, "Bonjour", 1L);
     }
 
     // Tests for getAllCards endpoint
@@ -289,34 +240,36 @@ class FlashcardControllerTest {
     void getAllCards_success() throws Exception {
         Integer deckId = 1;
         List<Flashcard> mockCards = Arrays.asList(
-                createMockFlashcard(1, deckId, "Hello", "Bonjour", 2),
-                createMockFlashcard(2, deckId, "Goodbye", "Au revoir", 1),
-                createMockFlashcard(3, deckId, "Thank you", "Merci", 3)
+                createMockFlashcard(deckId, "Hello", "Bonjour", 2),
+                createMockFlashcard(deckId, "Goodbye", "Au revoir", 1),
+                createMockFlashcard(deckId, "Thank you", "Merci", 3)
         );
 
-        when(dataService.getAllCards(deckId)).thenReturn(mockCards);
+        when(dataService.getAllCards(deckId, 1L)).thenReturn(mockCards);
 
-        mockMvc.perform(get("/all-cards/{deckId}", deckId))
+        mockMvc.perform(get("/all-cards/{deckId}", deckId).principal(owner))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$").isArray())
-                .andExpect(jsonPath("$.length()").value(3));
-                // Do not assert specific field names to avoid coupling to DTO structure
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].DeckID").value(1))
+                .andExpect(jsonPath("$[0].Back").value("Bonjour"))
+                .andExpect(jsonPath("$[0].CardID").doesNotHaveJsonPath());
 
-        verify(dataService, times(1)).getAllCards(deckId);
+        verify(dataService, times(1)).getAllCards(deckId, 1L);
     }
 
     @Test
     @DisplayName("GET /all-cards/{deckId} handles service exception")
     void getAllCards_serviceException() throws Exception {
         Integer deckId = 1;
-        when(dataService.getAllCards(deckId)).thenThrow(new RuntimeException("Database error"));
+        when(dataService.getAllCards(deckId, 1L)).thenThrow(SdkClientException.create("Database error"));
 
-        mockMvc.perform(get("/all-cards/{deckId}", deckId))
+        mockMvc.perform(get("/all-cards/{deckId}", deckId).principal(owner))
                 .andExpect(status().isInternalServerError())
-                .andExpect(content().string("Error retrieving all cards: Database error"));
+                .andExpect(jsonPath("$.error").value("Storage request failed"));
 
-        verify(dataService, times(1)).getAllCards(deckId);
+        verify(dataService, times(1)).getAllCards(deckId, 1L);
     }
 
     // Tests for user-decks endpoint using Authentication principal
@@ -325,8 +278,8 @@ class FlashcardControllerTest {
     void getUserDecks_success() throws Exception {
         Long userId = 1L;
         List<Deck> mockDecks = Arrays.asList(
-                createMockDeck(1, userId.intValue(), "Deck 1", "Description 1"),
-                createMockDeck(2, userId.intValue(), "Deck 2", "Description 2")
+                new Deck(1, 1, "Deck 1", "Description 1", 7),
+                new Deck(2, 1, "Deck 2", "Description 2", 0)
         );
 
         when(dataService.getDecksByUserId(userId.intValue())).thenReturn(mockDecks);
@@ -338,7 +291,9 @@ class FlashcardControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$").isArray())
-                .andExpect(jsonPath("$.length()").value(2));
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].CardCount").value(7))
+                .andExpect(jsonPath("$[1].CardCount").value(0));
 
         verify(dataService, times(1)).getDecksByUserId(userId.intValue());
     }
@@ -367,14 +322,14 @@ class FlashcardControllerTest {
     void getUserDecks_serviceException() throws Exception {
         Long userId = 1L;
 
-        when(dataService.getDecksByUserId(userId.intValue())).thenThrow(new RuntimeException("Database error"));
+        when(dataService.getDecksByUserId(userId.intValue())).thenThrow(SdkClientException.create("Database error"));
 
         Authentication authentication = mock(Authentication.class);
         when(authentication.getPrincipal()).thenReturn(userId);
 
         mockMvc.perform(get("/user-decks").principal(authentication))
                 .andExpect(status().isInternalServerError())
-                .andExpect(content().string("Error retrieving decks: Database error"));
+                .andExpect(jsonPath("$.error").value("Storage request failed"));
 
         verify(dataService, times(1)).getDecksByUserId(userId.intValue());
     }
@@ -422,14 +377,14 @@ class FlashcardControllerTest {
     void getUsername_serviceException() throws Exception {
         Long userId = 1L;
 
-        when(dataService.getUserById(userId)).thenThrow(new RuntimeException("Database error"));
+        when(dataService.getUserById(userId)).thenThrow(SdkClientException.create("Database error"));
 
         Authentication authentication = mock(Authentication.class);
         when(authentication.getPrincipal()).thenReturn(userId);
 
         mockMvc.perform(get("/get-username").principal(authentication))
                 .andExpect(status().isInternalServerError())
-                .andExpect(content().string("Error retrieving user: Database error"));
+                .andExpect(jsonPath("$.error").value("Storage request failed"));
 
         verify(dataService, times(1)).getUserById(userId);
     }

@@ -6,6 +6,7 @@ import com.flashcardgroup.flashcard_backend.security.JwtService;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.validation.annotation.Validated;
@@ -31,22 +32,18 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<?> register(
-            @RequestBody RegisterRequest req
+            @Valid @RequestBody RegisterRequest req
     ) {
         if (req.username == null || req.email == null || req.password == null) {
             return ResponseEntity.badRequest().body("Missing required fields");
         }
         try {
-            Optional<User> existing = dataService.getUserByUsername(req.username);
-            if (existing.isPresent()) {
-                return ResponseEntity.status(409).body("Username already exists");
-            }
-            User user = new User();
-            user.setUsername(req.username);
-            user.setEmail(req.email);
-            user.setPasswordHash(passwordEncoder.encode(req.password));
-            dataService.addUser(user);
-            return ResponseEntity.status(201).body("User registered successfully.");
+            var result = dataService.register(req.username, req.email, passwordEncoder.encode(req.password));
+            return switch (result) {
+                case CREATED -> ResponseEntity.status(201).body("User registered successfully.");
+                case USERNAME_TAKEN -> ResponseEntity.status(409).body("Username already exists");
+                case EMAIL_TAKEN -> ResponseEntity.status(409).body("Email already exists");
+            };
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body("Error registering user");
         }

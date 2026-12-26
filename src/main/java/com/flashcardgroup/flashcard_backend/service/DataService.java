@@ -1,4 +1,3 @@
-// src/main/java/com/example/flashcards/service/DataService.java
 package com.flashcardgroup.flashcard_backend.service;
 
 import com.flashcardgroup.flashcard_backend.model.Deck;
@@ -8,91 +7,62 @@ import com.flashcardgroup.flashcard_backend.repo.DeckRepository;
 import com.flashcardgroup.flashcard_backend.repo.FlashcardRepository;
 import com.flashcardgroup.flashcard_backend.repo.UserRepository;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
 
 @Service
 public class DataService {
+    private final UserRepository users;
+    private final DeckRepository decks;
+    private final FlashcardRepository cards;
 
-    private final UserRepository userRepo;
-    private final DeckRepository deckRepo;
-    private final FlashcardRepository cardRepo;
-
-    public DataService(UserRepository userRepo, DeckRepository deckRepo, FlashcardRepository cardRepo) {
-        this.userRepo = userRepo;
-        this.deckRepo = deckRepo;
-        this.cardRepo = cardRepo;
+    public DataService(UserRepository users, DeckRepository decks, FlashcardRepository cards) {
+        this.users = users;
+        this.decks = decks;
+        this.cards = cards;
     }
 
-    // getAllUsers
-    public List<User> getAllUsers() {
-        return userRepo.findAll();
+    public UserRepository.Registration register(String username, String email, String passwordHash) {
+        return users.register(username, email, passwordHash);
     }
 
-    // addUser
-    @Transactional
-    public User addUser(User user) {
-        return userRepo.save(user);
+    public Optional<User> getUserByUsername(String username) {
+        return users.findByUsername(username);
     }
 
-    // addFlashcard
-    @Transactional
-    public Flashcard addFlashcard(Flashcard card) {
-        return cardRepo.save(card);
+    public Optional<User> getUserById(long userId) {
+        return users.findById(userId);
     }
 
-    // getReviewableCards(deckID) using the entity method shouldReview()
-    public List<Flashcard> getReviewableCards(Integer deckId) {
-        return cardRepo.findByDeck_DeckId(deckId)
-                .stream()
-                .filter(Flashcard::shouldReview)
+    public List<Deck> getDecksByUserId(int userId) {
+        return decks.findByUserId(userId).stream()
+                .map(deck -> new Deck(deck.deckId(), deck.userId(), deck.name(), deck.description(),
+                        cards.countByDeckId(deck.deckId())))
                 .toList();
     }
 
-    // getFlashcardById
-    public Optional<Flashcard> getFlashcardById(Long cardId) {
-        return cardRepo.findById(cardId);
+    public boolean ownsDeck(int deckId, long userId) {
+        return decks.ownedBy(deckId, userId);
     }
 
-    // getUserByUsername
-    public Optional<User> getUserByUsername(String username) {
-        return userRepo.findByUsername(username);
+    public boolean addFlashcard(Flashcard card, long userId) {
+        return cards.insert(card, userId);
     }
 
-    // getUserById
-    public Optional<User> getUserById(Long userId) {
-        return userRepo.findById(userId);
+    public List<Flashcard> getAllCards(int deckId, long userId) {
+        return ownsDeck(deckId, userId) ? cards.findByDeckId(deckId) : List.of();
     }
 
-    // updateFlashcard lastReviewed and stage
-    @Transactional
-    public void updateFlashcardReview(Long cardId, long lastReviewedSeconds, int stage) {
-        Flashcard card = cardRepo.findById(cardId)
-                .orElseThrow(() -> new IllegalArgumentException("Card not found: " + cardId));
-        card.setLastReviewed(lastReviewedSeconds);
-        card.setStage(stage);
-        cardRepo.save(card);
+    public List<Flashcard> getReviewableCards(int deckId, long userId) {
+        return getAllCards(deckId, userId).stream().filter(Flashcard::shouldReview).toList();
     }
 
-    // getAllCards(deckID)
-    public List<Flashcard> getAllCards(Integer deckId) {
-        return cardRepo.findByDeck_DeckId(deckId);
+    public Optional<Flashcard> getFlashcard(int deckId, String back, long userId) {
+        return ownsDeck(deckId, userId) ? cards.findByKey(deckId, back) : Optional.empty();
     }
 
-    // getDecksByUserId
-    public List<Deck> getDecksByUserId(Integer userId) {
-        return deckRepo.findByUser_UserId(userId);
-    }
-
-    // getDeckById - new method needed for flashcard creation
-    public Optional<Deck> getDeckById(Integer deckId) {
-        return deckRepo.findById(Long.valueOf(deckId));
-    }
-
-    // checkIfFlashcardExistsByBackAndDeckId
-    public boolean checkIfFlashcardExistsByBackAndDeckId(String back, Integer deckId) {
-        return cardRepo.existsByBackAndDeck_DeckId(back, deckId);
+    public boolean updateFlashcardReview(Flashcard card, int nextStage, long reviewedAt, long userId) {
+        return cards.updateReview(card, nextStage, reviewedAt, userId);
     }
 }

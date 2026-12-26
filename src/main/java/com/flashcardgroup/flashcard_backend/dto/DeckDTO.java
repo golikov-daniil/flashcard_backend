@@ -12,11 +12,11 @@ public record DeckDTO(
 ) {
     public static DeckDTO fromEntity(Deck deck) {
         return new DeckDTO(
-                deck.getDeckId(),
-                deck.getUser().getUserId(),
-                deck.getName(),
-                deck.getDescription(),
-                deck.getFlashcards().size()
+                deck.deckId(),
+                deck.userId(),
+                deck.name(),
+                deck.description(),
+                deck.cardCount()
         );
     }
 }

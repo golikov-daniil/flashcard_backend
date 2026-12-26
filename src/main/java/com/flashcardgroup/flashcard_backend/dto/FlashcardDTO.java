@@ -7,7 +7,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Map;
 
 public record FlashcardDTO(
-        @JsonProperty("CardID") Integer CardID,
         @JsonProperty("DeckID") Integer DeckID,
         @JsonProperty("Front") String Front,
         @JsonProperty("Back") String Back,
@@ -24,8 +23,7 @@ public record FlashcardDTO(
 ) {
     public static FlashcardDTO fromEntity(Flashcard flashcard) {
         return new FlashcardDTO(
-                flashcard.getCardId(),
-                flashcard.getDeck().getDeckId(),
+                flashcard.getDeckId(),
                 flashcard.getFront(),
                 flashcard.getBack(),
                 flashcard.getLastReviewed(),
