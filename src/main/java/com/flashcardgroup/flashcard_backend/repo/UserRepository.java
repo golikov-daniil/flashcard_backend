@@ -4,88 +4,87 @@ import com.flashcardgroup.flashcard_backend.model.User;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
-import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Stream;
+import java.util.UUID;
 
-import static com.flashcardgroup.flashcard_backend.repo.DynamoValues.comparisonKey;
-import static com.flashcardgroup.flashcard_backend.repo.DynamoValues.text;
+import static com.flashcardgroup.flashcard_backend.repo.DynamoValues.*;
 
 @Repository
 public class UserRepository {
-    public enum Registration { CREATED, USERNAME_TAKEN, EMAIL_TAKEN }
+    public enum Registration { CREATED, INVALID_IDENTIFIER, USERNAME_TAKEN, EMAIL_TAKEN, CONFLICT }
 
     private final DynamoDbClient db;
-    private final String table;
+    private final String usersTable;
+    private final String identifiersTable;
 
-    public UserRepository(DynamoDbClient db, @Value("${aws.dynamodb.users-table}") String table) {
+    public UserRepository(DynamoDbClient db,
+                          @Value("${aws.dynamodb.users-table}") String usersTable,
+                          @Value("${aws.dynamodb.user-identifiers-table}") String identifiersTable) {
         this.db = db;
-        this.table = table;
+        this.usersTable = usersTable;
+        this.identifiersTable = identifiersTable;
     }
 
-    public Optional<User> findById(long userId) {
-        var result = db.getItem(request -> request.tableName(table).consistentRead(true)
-                .key(Map.of("userId", text(Long.toString(userId)))));
+    public Optional<User> findByUsername(String username) {
+        if (!validKey(username)) {
+            return Optional.empty();
+        }
+
+        var result = db.getItem(request -> request.tableName(usersTable).consistentRead(true)
+                .key(Map.of("username", text(username))));
         if (!result.hasItem()) {
             return Optional.empty();
         }
         var item = result.item();
         User user = new User();
-        user.setUserId(Integer.valueOf(item.get("userId").s()));
+        user.setUserId(item.get("userId").s());
         user.setUsername(item.get("username").s());
         user.setEmail(item.get("email").s());
         user.setPasswordHash(item.get("passwordHash").s());
         return Optional.of(user);
     }
 
-    public Optional<User> findByUsername(String username) {
-        String key = comparisonKey(username);
-        return scan("userId, username")
-                .filter(item -> comparisonKey(item.get("username").s()).equals(key))
-                .findFirst()
-                .flatMap(item -> findById(Long.parseLong(item.get("userId").s())));
-    }
-
     public Registration register(String username, String email, String passwordHash) {
-        String nameKey = comparisonKey(username);
-        String emailKey = comparisonKey(email);
-
-        for (int attempt = 0; attempt < 5; attempt++) {
-            // Pick the next ID BEFORE checking uniqueness. Concurrent signups compete for
-            // that same key, so the loser must recheck both fields before trying again.
-            int lastId = scan("userId").mapToInt(item -> Integer.parseInt(item.get("userId").s()))
-                    .max().orElse(0);
-            int candidate = Math.incrementExact(lastId);
-            var users = scan("username, email").iterator();
-            while (users.hasNext()) {
-                var item = users.next();
-                if (comparisonKey(item.get("username").s()).equals(nameKey)) {
-                    return Registration.USERNAME_TAKEN;
-                }
-                if (comparisonKey(item.get("email").s()).equals(emailKey)) {
-                    return Registration.EMAIL_TAKEN;
-                }
-            }
-            try {
-                db.putItem(request -> request.tableName(table)
-                        .conditionExpression("attribute_not_exists(userId)")
-                        .item(Map.of("userId", text(Integer.toString(candidate)), "username", text(username),
-                                "email", text(email), "passwordHash", text(passwordHash))));
-                return Registration.CREATED;
-            } catch (ConditionalCheckFailedException concurrentRegistration) {
-                // Another app instance claimed the ID between the scan and put.
-            }
+        if (!validKey(username) || !validKey(email)) {
+            return Registration.INVALID_IDENTIFIER;
         }
-        throw new IllegalStateException("Registration is busy. Please retry.");
+
+        String userId = UUID.randomUUID().toString();
+        var user = TransactWriteItem.builder().put(put -> put.tableName(usersTable)
+                .conditionExpression("attribute_not_exists(username)")
+                .item(Map.of("username", text(username), "userId", text(userId),
+                        "email", text(email), "passwordHash", text(passwordHash)))).build();
+        try {
+            db.transactWriteItems(request -> request.clientRequestToken(userId).transactItems(
+                    user, claimEmail(email, userId)));
+            return Registration.CREATED;
+        } catch (TransactionCanceledException e) {
+            if (failedCondition(e, 0)) {
+                return Registration.USERNAME_TAKEN;
+            }
+            if (failedCondition(e, 1)) {
+                return Registration.EMAIL_TAKEN;
+            }
+            if (e.cancellationReasons().stream().anyMatch(reason -> "TransactionConflict".equals(reason.code()))) {
+                return Registration.CONFLICT;
+            }
+            throw e;
+        }
     }
 
-    private Stream<Map<String, AttributeValue>> scan(String projection) {
-        ScanRequest request = ScanRequest.builder().tableName(table).consistentRead(true)
-                .projectionExpression(projection).build();
-        return db.scanPaginator(request).items().stream();
+    private TransactWriteItem claimEmail(String value, String userId) {
+        return TransactWriteItem.builder().put(put -> put.tableName(identifiersTable)
+                .conditionExpression("attribute_not_exists(#value)")
+                .expressionAttributeNames(Map.of("#value", "value"))
+                .item(Map.of("value", text(value), "type", text("EMAIL"), "userId", text(userId)))).build();
+    }
+
+    private static boolean validKey(String key) {
+        return !key.isBlank() && key.getBytes(StandardCharsets.UTF_8).length <= 2048;
     }
 }

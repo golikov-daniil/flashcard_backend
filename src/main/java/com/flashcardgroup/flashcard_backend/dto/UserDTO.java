@@ -7,7 +7,7 @@ import com.flashcardgroup.flashcard_backend.model.User;
  * and avoids circular references.
  */
 public record UserDTO(
-    Integer userId,
+    String userId,
     String username,
     String email
 ) {

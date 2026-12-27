@@ -41,8 +41,10 @@ public class AuthController {
             var result = dataService.register(req.username, req.email, passwordEncoder.encode(req.password));
             return switch (result) {
                 case CREATED -> ResponseEntity.status(201).body("User registered successfully.");
+                case INVALID_IDENTIFIER -> ResponseEntity.badRequest().body("Invalid username or email");
                 case USERNAME_TAKEN -> ResponseEntity.status(409).body("Username already exists");
                 case EMAIL_TAKEN -> ResponseEntity.status(409).body("Email already exists");
+                case CONFLICT -> ResponseEntity.status(409).body("Registration in progress. Please retry.");
             };
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body("Error registering user");
@@ -64,7 +66,7 @@ public class AuthController {
                 return ResponseEntity.status(401).body("Invalid credentials.");
             }
             // 1 year in seconds
-            String token = jwtService.generateToken(user.getUserId().longValue(), 60L * 60 * 24 * 365);
+            String token = jwtService.generateToken(user.getUserId(), user.getUsername(), 60L * 60 * 24 * 365);
             return ResponseEntity.ok(Map.of("token", token));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body("Server error during login.");

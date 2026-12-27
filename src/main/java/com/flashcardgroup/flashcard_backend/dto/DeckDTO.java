@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 public record DeckDTO(
         @JsonProperty("DeckID") Integer DeckID,
-        @JsonProperty("UserID") Integer UserID,
+        @JsonProperty("UserID") String UserID,
         @JsonProperty("Name") String Name,
         @JsonProperty("Description") String Description,
         @JsonProperty("CardCount") int CardCount

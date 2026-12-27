@@ -43,23 +43,25 @@ Image requests require the bucket name, region and S3 read/write access. Word lo
 
 ## DynamoDB setup
 
-Use existing tables or provision these resources before starting the app. The API returns numeric user and deck IDs. A card is identified by its deck and exact back text.
+Use existing tables or provision these resources before starting the app. The API returns user IDs as strings and deck IDs as numbers. A card is identified by its deck and exact back text.
 
 | Default table | Override | Partition key | Sort key | Other fields |
 | --- | --- | --- | --- | --- |
-| `flashcard-users` | `DYNAMODB_USERS_TABLE` | `userId` (String) | — | `username`, `email`, `passwordHash` |
+| `flashcard-users` | `DYNAMODB_USERS_TABLE` | `username` (String) | — | `userId`, `email`, `passwordHash` |
+| `flashcard-user-identifiers` | `DYNAMODB_USER_IDENTIFIERS_TABLE` | `value` (String, exact email) | `type` (String, always `EMAIL`) | `userId` (String) |
 | `flashcard-decks` | `DYNAMODB_DECKS_TABLE` | `deckId` (String) | — | `userId` (String), `name`, optional `description` |
 | `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional card fields |
 
-Deck lists and counts query the cards table directly. Cards are returned in DynamoDB sort key order by `back`. No secondary index is required. Any `DYNAMODB_CARDS_TABLE` override must point to a table with the same composite key.
+Registration generates a UUID and writes the user and email claim in one conditional transaction. A duplicate username or email returns HTTP 409 and leaves both items unchanged. Login reads the user directly by username. Username and email matching is case- and accent-sensitive. Enter your exact username at login.
 
-For the current small user and deck tables the API uses paginated scans for username lookup, registration and listing a user's decks. Registration checks usernames and emails ignoring case and accents and conditionally claims the next numeric ID. Keep user IDs stable and avoid deleting and reusing IDs. Card writes check deck ownership in the same transaction as the write.
+Listing decks uses a paginated scan of the decks table filtered by owner. Card lists and counts query the cards table directly. Cards are returned in DynamoDB sort key order by `back`. Card writes check deck ownership in the same transaction as the write. No secondary index is required.
 
 Grant the runtime identity these DynamoDB actions on the corresponding resources.
 
 | Resource | Actions |
 | --- | --- |
-| Users table | `GetItem`, `Scan`, `PutItem` |
+| Users table | `GetItem`, `PutItem` |
+| User identifiers table | `PutItem` |
 | Decks table | `GetItem`, `Scan`, `ConditionCheckItem` |
 | Cards table | `Query`, `GetItem`, `PutItem`, `UpdateItem` |
 
@@ -88,10 +90,12 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | `POST /update-card` | Record a review with `{"DeckID":101,"Back":"schlüpfte","Remembered":true}`. |
 | `GET /images/{*imageId}` | Retrieve the image using the full `ImageNo` object key, including any slashes. |
 
-**First deck** — After registration, get the numeric user ID from `/get-username`. In the DynamoDB console create an item in `flashcard-decks` with an unused positive integer ID and that owner ID, both stored as strings. For example, in the console's plain JSON view use the following shape and substitute your IDs.
+**User IDs** — Treat `userId` from `/get-username` and `UserID` from `/user-decks` as strings, even for imported users with IDs like `"1"`. The JWT subject is the user ID used for deck ownership. `/get-username` reads the ID and username from the verified token.
+
+**First deck** — After registration, copy `userId` from `/get-username`. In the DynamoDB console create an item in `flashcard-decks` with an unused positive integer deck ID and that owner ID, both stored as strings. For example, in the console's plain JSON view use the following shape and substitute your IDs.
 
 ```json
-{"deckId":"104","userId":"5","name":"Vocabulary","description":"Words to review"}
+{"deckId":"104","userId":"33a3fe52-5397-4d31-985e-bf09d1d099fc","name":"Vocabulary","description":"Words to review"}
 ```
 
 Use the `DeckID` from `/user-decks` when adding cards. Each deck can have only one card with a given exact `Back`. Case, accents and whitespace are significant. For example, `schon` and `schön` can coexist. A card back must be nonblank and fit in 1,024 UTF-8 bytes.

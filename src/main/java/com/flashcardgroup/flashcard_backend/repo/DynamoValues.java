@@ -1,9 +1,8 @@
 package com.flashcardgroup.flashcard_backend.repo;
 
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
-import java.text.Normalizer;
-import java.util.Locale;
 import java.util.Map;
 
 final class DynamoValues {
@@ -22,9 +21,9 @@ final class DynamoValues {
         return attribute == null ? null : attribute.s();
     }
 
-    // Only usernames and email addresses are compared ignoring case and accents.
-    static String comparisonKey(String value) {
-        return Normalizer.normalize(value.toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "");
+    // DynamoDB returns one cancellation reason per transaction action, in request order.
+    static boolean failedCondition(TransactionCanceledException e, int position) {
+        return e.cancellationReasons().size() > position
+                && "ConditionalCheckFailed".equals(e.cancellationReasons().get(position).code());
     }
 }

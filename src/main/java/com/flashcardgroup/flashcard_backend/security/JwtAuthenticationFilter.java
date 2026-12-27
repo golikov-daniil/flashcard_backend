@@ -35,12 +35,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (StringUtils.hasText(authHeader) && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
             try {
-                Long userId = Long.valueOf(jwtService.parseToken(token).getSubject());
-                // No roles for now; principal holds userId
+                var claims = jwtService.parseToken(token);
+                var user = new SignedInUser(claims.getSubject(), claims.getClaim("username").asString());
                 UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(userId, null, null);
+                        new UsernamePasswordAuthenticationToken(user, null, null);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
-                logger.debug("JWT authentication successful for userId: {}", userId);
+                logger.debug("JWT authentication successful for userId: {}", user.userId());
             } catch (Exception ex) {
                 // Invalid token -> clear context; downstream will get 401 by security config
                 logger.error("JWT authentication failed: {}", ex.getMessage(), ex);

@@ -24,24 +24,24 @@ public class DeckRepository {
         this.table = table;
     }
 
-    public boolean ownedBy(int deckId, long userId) {
+    public boolean ownedBy(int deckId, String userId) {
         var deck = db.getItem(request -> request.tableName(table).consistentRead(true)
                 .key(Map.of("deckId", text(Integer.toString(deckId)))).projectionExpression("userId"));
-        return text(Long.toString(userId)).equals(deck.item().get("userId"));
+        return text(userId).equals(deck.item().get("userId"));
     }
 
     // Verify ownership again in the same transaction as any card write.
-    ConditionCheck ownerCondition(int deckId, long userId) {
+    ConditionCheck ownerCondition(int deckId, String userId) {
         return ConditionCheck.builder().tableName(table)
                 .key(Map.of("deckId", text(Integer.toString(deckId))))
                 .conditionExpression("userId = :owner")
-                .expressionAttributeValues(Map.of(":owner", text(Long.toString(userId)))).build();
+                .expressionAttributeValues(Map.of(":owner", text(userId))).build();
     }
 
-    public List<Deck> findByUserId(int userId) {
+    public List<Deck> findByUserId(String userId) {
         var request = ScanRequest.builder().tableName(table).consistentRead(true)
                 .filterExpression("userId = :owner")
-                .expressionAttributeValues(Map.of(":owner", text(Integer.toString(userId)))).build();
+                .expressionAttributeValues(Map.of(":owner", text(userId))).build();
         return db.scanPaginator(request).items().stream()
                 .map(item -> new Deck(Integer.valueOf(item.get("deckId").s()), userId,
                         item.get("name").s(), optionalText(item, "description"), 0))

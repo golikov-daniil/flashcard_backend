@@ -4,6 +4,7 @@ import com.flashcardgroup.flashcard_backend.dto.DeckDTO;
 import com.flashcardgroup.flashcard_backend.dto.FlashcardDTO;
 import com.flashcardgroup.flashcard_backend.dto.FlashcardForm;
 import com.flashcardgroup.flashcard_backend.model.Flashcard;
+import com.flashcardgroup.flashcard_backend.security.SignedInUser;
 import com.flashcardgroup.flashcard_backend.service.DataService;
 import com.flashcardgroup.flashcard_backend.service.ImageStorageService;
 import tools.jackson.core.type.TypeReference;
@@ -12,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -40,7 +42,7 @@ public class FlashcardController {
 
     @PostMapping(value = "/flashcards", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> addFlashcard(@ModelAttribute FlashcardForm form, Authentication auth) throws IOException {
-        long userId = (Long) auth.getPrincipal();
+        String userId = auth.getName();
         if (form.DeckID() == null || form.Front() == null || form.Front().isBlank()
                 || form.Back() == null || form.Back().isBlank()) {
             return ResponseEntity.badRequest().body("DeckID, Front and Back are required.");
@@ -94,7 +96,7 @@ public class FlashcardController {
 
     @GetMapping("/reviewable-cards/{deckId}")
     public List<FlashcardDTO> getReviewableCards(@PathVariable Integer deckId, Authentication auth) {
-        return dataService.getReviewableCards(deckId, (Long) auth.getPrincipal()).stream()
+        return dataService.getReviewableCards(deckId, auth.getName()).stream()
                 .map(FlashcardDTO::fromEntity).toList();
     }
 
@@ -109,7 +111,7 @@ public class FlashcardController {
         if (review.Back().getBytes(StandardCharsets.UTF_8).length > MAX_BACK_BYTES) {
             return ResponseEntity.badRequest().body(BACK_TOO_LONG);
         }
-        long userId = (Long) auth.getPrincipal();
+        String userId = auth.getName();
         var result = dataService.getFlashcard(review.DeckID(), review.Back(), userId);
         if (result.isEmpty()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Flashcard not found.");
@@ -125,23 +127,18 @@ public class FlashcardController {
 
     @GetMapping("/all-cards/{deckId}")
     public List<FlashcardDTO> getAllCards(@PathVariable Integer deckId, Authentication auth) {
-        return dataService.getAllCards(deckId, (Long) auth.getPrincipal()).stream()
+        return dataService.getAllCards(deckId, auth.getName()).stream()
                 .map(FlashcardDTO::fromEntity).toList();
     }
 
     @GetMapping("/user-decks")
     public List<DeckDTO> getUserDecks(Authentication auth) {
-        return dataService.getDecksByUserId(Math.toIntExact((Long) auth.getPrincipal())).stream()
+        return dataService.getDecksByUserId(auth.getName()).stream()
                 .map(DeckDTO::fromEntity).toList();
     }
 
     @GetMapping("/get-username")
-    public ResponseEntity<?> getUsername(Authentication auth) {
-        Long userId = (Long) auth.getPrincipal();
-        var user = dataService.getUserById(userId);
-        if (user.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("User not found.");
-        }
-        return ResponseEntity.ok(Map.of("userId", userId, "username", user.get().getUsername()));
+    public Map<String, String> getUsername(@AuthenticationPrincipal SignedInUser user) {
+        return Map.of("userId", user.userId(), "username", user.username());
     }
 }

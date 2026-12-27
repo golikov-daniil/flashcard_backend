@@ -52,13 +52,13 @@ public class FlashcardRepository {
                 .mapToInt(QueryResponse::count).sum();
     }
 
-    public boolean insert(Flashcard card, long userId) {
+    public boolean insert(Flashcard card, String userId) {
         var put = TransactWriteItem.builder().put(request -> request.tableName(table)
                 .conditionExpression("attribute_not_exists(deckId)").item(FlashcardItem.write(card))).build();
         return writeOwned(card.getDeckId(), userId, put);
     }
 
-    public boolean updateReview(Flashcard card, int nextStage, long reviewedAt, long userId) {
+    public boolean updateReview(Flashcard card, int nextStage, long reviewedAt, String userId) {
         var update = TransactWriteItem.builder().update(request -> request.tableName(table)
                 .key(key(card.getDeckId(), card.getBack()))
                 .updateExpression("SET #stage = :next, lastReviewed = :now")
@@ -69,7 +69,7 @@ public class FlashcardRepository {
         return writeOwned(card.getDeckId(), userId, update);
     }
 
-    private boolean writeOwned(int deckId, long userId, TransactWriteItem change) {
+    private boolean writeOwned(int deckId, String userId, TransactWriteItem change) {
         var owner = TransactWriteItem.builder().conditionCheck(decks.ownerCondition(deckId, userId)).build();
         try {
             db.transactWriteItems(request -> request.clientRequestToken(UUID.randomUUID().toString())
@@ -81,10 +81,5 @@ public class FlashcardRepository {
             }
             throw e;
         }
-    }
-
-    private static boolean failedCondition(TransactionCanceledException e, int position) {
-        return e.cancellationReasons().size() > position
-                && "ConditionalCheckFailed".equals(e.cancellationReasons().get(position).code());
     }
 }

@@ -33,13 +33,18 @@ public class JwtService {
             throw new IllegalArgumentException("JWT_SECRET must contain at least 32 decoded bytes");
         }
         this.algorithm = Algorithm.HMAC256(secretBytes);
-        this.verifier = JWT.require(algorithm).withClaimPresence("exp").ignoreIssuedAt().build();
+        this.verifier = JWT.require(algorithm)
+                .withClaimPresence("exp")
+                .withClaim("sub", (claim, jwt) -> claim.asString() != null && !claim.asString().isBlank())
+                .withClaim("username", (claim, jwt) -> claim.asString() != null && !claim.asString().isBlank())
+                .ignoreIssuedAt().build();
     }
 
-    public String generateToken(Long userId, long ttlSeconds) {
+    public String generateToken(String userId, String username, long ttlSeconds) {
         Instant now = Instant.now();
         return JWT.create()
-                .withSubject(String.valueOf(userId))
+                .withSubject(userId)
+                .withClaim("username", username)
                 .withIssuedAt(now)
                 .withExpiresAt(now.plusSeconds(ttlSeconds))
                 .sign(algorithm);
