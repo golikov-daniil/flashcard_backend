@@ -34,11 +34,6 @@ public class GeminiService {
     }
 
 
-    public LookupDTO lookup(String word) throws IOException {
-        return lookup(word, "en", List.of());
-    }
-
-    // New overload supporting response language and target translation languages
     public LookupDTO lookup(String word, String responseLang, List<String> translateTo) throws IOException {
         logger.info("GeminiService.lookup: word='{}' responseLang='{}' translateTo={}", word, responseLang, translateTo);
         String prompt = buildLookupPrompt(word, responseLang, translateTo);

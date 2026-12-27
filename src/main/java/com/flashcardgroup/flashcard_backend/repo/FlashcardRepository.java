@@ -47,15 +47,10 @@ public class FlashcardRepository {
                 .map(FlashcardItem::read).toList();
     }
 
-    public int countByDeckId(int deckId) {
-        return db.queryPaginator(byDeck(deckId).select(Select.COUNT).build()).stream()
-                .mapToInt(QueryResponse::count).sum();
-    }
-
     public boolean insert(Flashcard card, String userId) {
         var put = TransactWriteItem.builder().put(request -> request.tableName(table)
                 .conditionExpression("attribute_not_exists(deckId)").item(FlashcardItem.write(card))).build();
-        return writeOwned(card.getDeckId(), userId, put);
+        return writeOwned(decks.incrementCardCount(card.getDeckId(), userId), put);
     }
 
     public boolean updateReview(Flashcard card, int nextStage, long reviewedAt, String userId) {
@@ -66,14 +61,13 @@ public class FlashcardRepository {
                 .expressionAttributeNames(Map.of("#stage", "stage"))
                 .expressionAttributeValues(Map.of(":old", number(card.getStage()), ":previous", number(card.getLastReviewed()),
                         ":next", number(nextStage), ":now", number(reviewedAt)))).build();
-        return writeOwned(card.getDeckId(), userId, update);
+        return writeOwned(decks.checkOwner(card.getDeckId(), userId), update);
     }
 
-    private boolean writeOwned(int deckId, String userId, TransactWriteItem change) {
-        var owner = TransactWriteItem.builder().conditionCheck(decks.ownerCondition(deckId, userId)).build();
+    private boolean writeOwned(TransactWriteItem deckAction, TransactWriteItem cardAction) {
         try {
             db.transactWriteItems(request -> request.clientRequestToken(UUID.randomUUID().toString())
-                    .transactItems(owner, change));
+                    .transactItems(deckAction, cardAction));
             return true;
         } catch (TransactionCanceledException e) {
             if (failedCondition(e, 1)) {

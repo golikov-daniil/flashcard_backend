@@ -246,8 +246,7 @@ class FlashcardControllerTest {
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$.length()").value(3))
                 .andExpect(jsonPath("$[0].DeckID").value(1))
-                .andExpect(jsonPath("$[0].Back").value("Bonjour"))
-                .andExpect(jsonPath("$[0].CardID").doesNotHaveJsonPath());
+                .andExpect(jsonPath("$[0].Back").value("Bonjour"));
 
         verify(dataService, times(1)).getAllCards(deckId, USER_ID);
     }

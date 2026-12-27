@@ -5,7 +5,6 @@ import com.auth0.jwt.JWTVerifier;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.interfaces.DecodedJWT;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 
@@ -22,12 +21,11 @@ public class JwtService {
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("Missing JWT_SECRET environment variable");
         }
-        // Allow both base64 and raw secrets
         byte[] secretBytes;
         try {
             secretBytes = Base64.getDecoder().decode(secret.strip());
         } catch (IllegalArgumentException e) {
-            secretBytes = secret.getBytes(StandardCharsets.UTF_8);
+            throw new IllegalArgumentException("JWT_SECRET must be valid Base64", e);
         }
         if (secretBytes.length < 32) {
             throw new IllegalArgumentException("JWT_SECRET must contain at least 32 decoded bytes");

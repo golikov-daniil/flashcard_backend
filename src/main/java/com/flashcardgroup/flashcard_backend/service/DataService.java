@@ -32,10 +32,7 @@ public class DataService {
     }
 
     public List<Deck> getDecksByUserId(String userId) {
-        return decks.findByUserId(userId).stream()
-                .map(deck -> new Deck(deck.deckId(), deck.userId(), deck.name(), deck.description(),
-                        cards.countByDeckId(deck.deckId())))
-                .toList();
+        return decks.findByUserId(userId);
     }
 
     public boolean ownsDeck(int deckId, String userId) {

@@ -22,8 +22,8 @@ class JwtServiceTest {
     }
 
     @Test
-    void issuesAndVerifiesTokensWithARawSecret() {
-        JwtService service = new JwtService("A raw test secret with at least 32 bytes!");
+    void issuesAndVerifiesTokensWithABase64Secret() {
+        JwtService service = new JwtService(BASE64_SECRET);
 
         var token = service.parseToken(service.generateToken("42", "Réader", 60));
         assertThat(token.getSubject()).isEqualTo("42");
@@ -31,9 +31,17 @@ class JwtServiceTest {
     }
 
     @Test
+    void rejectsRawAndShortSecrets() {
+        assertThatThrownBy(() -> new JwtService("A raw test secret with at least 32 bytes!"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("valid Base64");
+        assertThatThrownBy(() -> new JwtService("c2hvcnQ="))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("32 decoded bytes");
+    }
+
+    @Test
     void rejectsExpiredTokensAndTokensSignedWithAnotherKey() {
         JwtService service = new JwtService(BASE64_SECRET);
-        JwtService otherService = new JwtService("A different raw secret of at least 32 bytes!");
+        JwtService otherService = new JwtService(java.util.Base64.getEncoder().encodeToString(new byte[32]));
         String expiredToken = service.generateToken("42", "Réader", -60);
         String otherToken = otherService.generateToken("42", "Réader", 60);
 

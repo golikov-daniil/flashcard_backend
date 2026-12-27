@@ -1,6 +1,7 @@
 package com.flashcardgroup.flashcard_backend;
 
 import com.flashcardgroup.flashcard_backend.security.JwtService;
+import com.flashcardgroup.flashcard_backend.repo.DeckRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -35,6 +37,7 @@ class DynamoDbApiTest {
     @Autowired JwtService jwt;
     @Autowired PasswordEncoder encoder;
     @Autowired ObjectMapper json;
+    @Autowired DeckRepository decks;
 
     // Use the SDK's actual request builders and paginators, stubbing only the network calls.
     @MockitoBean(answers = Answers.CALLS_REAL_METHODS)
@@ -167,10 +170,10 @@ class DynamoDbApiTest {
     }
 
     @Test
-    void deckReadsFollowTablePaginationAndMapImportedTypes() throws Exception {
+    void deckReadsFollowTablePaginationAndReturnTranslations() throws Exception {
         doReturn(deck()).when(db).getItem(any(GetItemRequest.class));
         var key = Map.of("back", fromS("a"), "deckId", fromN("9"));
-        var card = Map.of("cardId", fromS("2147483648"), "deckId", fromN("9"),
+        var card = Map.of("deckId", fromN("9"),
                 "front", fromS("fruit"), "back", fromS("apple"), "stage", fromN("2"),
                 "lastReviewed", fromN("1"), "example", fromNul(true),
                 "translations", fromM(Map.of("ru", fromS("яблоко"))));
@@ -179,7 +182,6 @@ class DynamoDbApiTest {
 
         mvc.perform(get("/reviewable-cards/9").header("Authorization", token(OWNER)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].CardID").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$[0].Back").value("apple"))
                 .andExpect(jsonPath("$[0].DeckID").value(9))
                 .andExpect(jsonPath("$[0].Translations.ru").value("яблоко"));
@@ -193,24 +195,48 @@ class DynamoDbApiTest {
     }
 
     @Test
-    void deckCountsIncludeEveryPageOfTheCardsTable() throws Exception {
-        var deck = Map.of("deckId", fromS("9"), "name", fromS("Words"));
-        doReturn(ScanResponse.builder().items(List.of(deck)).build()).when(db).scan(any(ScanRequest.class));
-        var key = Map.of("deckId", fromN("9"), "back", fromS("Apfel"));
-        doReturn(QueryResponse.builder().lastEvaluatedKey(key).count(5).build(),
-                QueryResponse.builder().count(3).build()).when(db).query(any(QueryRequest.class));
+    void deckListReturnsStoredCountsWithoutQueryingCardsAcrossDeckPages() throws Exception {
+        var first = Map.of("deckId", fromS("9"), "name", fromS("Words"), "cardCount", fromN("0"));
+        var second = Map.of("deckId", fromS("2"), "name", fromS("Verbs"), "description", fromS("Practice"),
+                "cardCount", fromN("12"));
+        var cursor = Map.of("deckId", fromS("9"));
+        doReturn(ScanResponse.builder().items(List.of(first)).lastEvaluatedKey(cursor).build(),
+                ScanResponse.builder().items(List.of(second)).build()).when(db).scan(any(ScanRequest.class));
+
+        mvc.perform(get("/user-decks"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(db);
 
         mvc.perform(get("/user-decks").header("Authorization", token(OWNER)))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].DeckID").value(2))
                 .andExpect(jsonPath("$[0].UserID").value(OWNER))
-                .andExpect(jsonPath("$[0].CardCount").value(8));
-        verify(db).scan(argThat((ScanRequest scan) -> scan.tableName().equals("test-decks")
-                && scan.expressionAttributeValues().get(":owner").equals(fromS(OWNER))));
-        var query = ArgumentCaptor.forClass(QueryRequest.class);
-        verify(db, times(2)).query(query.capture());
-        assertThat(query.getValue().indexName()).isNull();
-        assertThat(query.getValue().select()).isEqualTo(Select.COUNT);
-        assertThat(query.getValue().exclusiveStartKey()).isEqualTo(key);
+                .andExpect(jsonPath("$[0].Name").value("Verbs"))
+                .andExpect(jsonPath("$[0].Description").value("Practice"))
+                .andExpect(jsonPath("$[0].CardCount").value(12))
+                .andExpect(jsonPath("$[1].DeckID").value(9))
+                .andExpect(jsonPath("$[1].CardCount").value(0));
+
+        var scans = ArgumentCaptor.forClass(ScanRequest.class);
+        verify(db, times(2)).scan(scans.capture());
+        assertThat(scans.getAllValues()).allSatisfy(scan -> {
+            assertThat(scan.tableName()).isEqualTo("test-decks");
+            assertThat(scan.filterExpression()).isEqualTo("userId = :owner");
+            assertThat(scan.expressionAttributeValues()).containsEntry(":owner", fromS(OWNER));
+        });
+        assertThat(scans.getValue().exclusiveStartKey()).isEqualTo(cursor);
+        verify(db, never()).query(any(QueryRequest.class));
+        verify(db, never()).getItem(any(GetItemRequest.class));
+    }
+
+    @Test
+    void deckListRejectsMissingCounter() {
+        var deck = Map.of("deckId", fromS("9"), "name", fromS("Words"));
+        doReturn(ScanResponse.builder().items(List.of(deck)).build()).when(db).scan(any(ScanRequest.class));
+        assertThatThrownBy(() -> decks.findByUserId(OWNER))
+                .isInstanceOf(NullPointerException.class).hasMessage("Deck cardCount is required");
+        verify(db, never()).query(any(QueryRequest.class));
     }
 
     @Test
@@ -236,7 +262,7 @@ class DynamoDbApiTest {
     }
 
     @Test
-    void multipartCreationWritesOneCardWithTranslationsAndOwnerCondition() throws Exception {
+    void multipartCreationIncrementsTheOwnedDeckAndInsertsTheCardAtomically() throws Exception {
         doReturn(deck()).when(db).getItem(any(GetItemRequest.class));
         doReturn(TransactWriteItemsResponse.builder().build()).when(db)
                 .transactWriteItems(any(TransactWriteItemsRequest.class));
@@ -250,13 +276,18 @@ class DynamoDbApiTest {
         verify(db).transactWriteItems(writes.capture());
         var actions = writes.getValue().transactItems();
         assertThat(actions).hasSize(2);
-        assertThat(actions.getFirst().conditionCheck().key()).containsEntry("deckId", fromS("9"));
-        assertThat(actions.getFirst().conditionCheck().expressionAttributeValues()).containsValue(fromS(OWNER));
+        var increment = actions.getFirst().update();
+        assertThat(increment.tableName()).isEqualTo("test-decks");
+        assertThat(increment.key()).isEqualTo(Map.of("deckId", fromS("9")));
+        assertThat(increment.conditionExpression()).isEqualTo("userId = :owner AND attribute_exists(cardCount)");
+        assertThat(increment.updateExpression()).isEqualTo("ADD cardCount :one");
+        assertThat(increment.expressionAttributeValues()).containsEntry(":owner", fromS(OWNER))
+                .containsEntry(":one", fromN("1"));
         var put = actions.getLast().put();
         assertThat(put.tableName()).isEqualTo("test-cards");
         assertThat(put.conditionExpression()).isEqualTo("attribute_not_exists(deckId)");
         assertThat(put.item()).containsEntry("deckId", fromN("9")).containsEntry("stage", fromN("1"))
-                .containsEntry("back", fromS("Äpfel")).doesNotContainKeys("normalizedBack", "cardId")
+                .containsEntry("back", fromS("Äpfel"))
                 .containsEntry("translations", fromM(Map.of("de", fromS("Apfel"))));
         verify(db, never()).query(any(QueryRequest.class));
     }
@@ -271,6 +302,7 @@ class DynamoDbApiTest {
                 .andExpect(content().string("Flashcard with the same back already exists in this deck."));
         verify(db).transactWriteItems(any(TransactWriteItemsRequest.class));
         verify(db, never()).query(any(QueryRequest.class));
+        verify(db, never()).updateItem(any(UpdateItemRequest.class));
     }
 
     @Test
@@ -300,7 +332,7 @@ class DynamoDbApiTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{\"CardID\":8,\"Remembered\":false}", "{\"DeckID\":9,\"CardID\":8,\"Remembered\":false}"})
+    @ValueSource(strings = {"{\"Remembered\":false}", "{\"DeckID\":9,\"Remembered\":false}"})
     void reviewsWithoutTheCompositeKeyAreRejectedBeforeReadingOrWriting(String payload) throws Exception {
         mvc.perform(post("/update-card").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
                         .content(payload)).andExpect(status().isBadRequest());

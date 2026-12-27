@@ -17,7 +17,7 @@ Gradle activates the `test` profile automatically. The tests mock DynamoDB, S3 a
 
 The API connects to **live DynamoDB tables** in `us-west-2` by default. Registration, card creation and reviews write to those tables. Select development tables for testing.
 
-1. Create or edit the private `.env` file in the repository root. Use an [IAM access key](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html) for a dedicated development user with the [DynamoDB permissions below](#dynamodb-setup). Avoid root and administrator keys. Generate a new JWT secret with `openssl rand -base64 32` or keep the existing secret to preserve signed sessions.
+1. Create or edit the private `.env` file in the repository root. Use an [IAM access key](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html) for a dedicated development user with the [DynamoDB permissions below](#dynamodb-setup). Avoid root and administrator keys. `JWT_SECRET` must be Base64 encoding at least 32 bytes. Generate one with `openssl rand -base64 32`. Changing it invalidates existing sessions.
 
    ```dotenv
    AWS_REGION=us-west-2
@@ -49,12 +49,14 @@ Use existing tables or provision these resources before starting the app. The AP
 | --- | --- | --- | --- | --- |
 | `flashcard-users` | `DYNAMODB_USERS_TABLE` | `username` (String) | — | `userId`, `email`, `passwordHash` |
 | `flashcard-user-identifiers` | `DYNAMODB_USER_IDENTIFIERS_TABLE` | `value` (String, exact email) | `type` (String, always `EMAIL`) | `userId` (String) |
-| `flashcard-decks` | `DYNAMODB_DECKS_TABLE` | `deckId` (String) | — | `userId` (String), `name`, optional `description` |
+| `flashcard-decks` | `DYNAMODB_DECKS_TABLE` | `deckId` (String) | — | `userId` (String), `name`, `cardCount` (Number), optional `description` |
 | `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional card fields |
 
 Registration generates a UUID and writes the user and email claim in one conditional transaction. A duplicate username or email returns HTTP 409 and leaves both items unchanged. Login reads the user directly by username. Username and email matching is case- and accent-sensitive. Enter your exact username at login.
 
-Listing decks uses a paginated scan of the decks table filtered by owner. Card lists and counts query the cards table directly. Cards are returned in DynamoDB sort key order by `back`. Card writes check deck ownership in the same transaction as the write. No secondary index is required.
+Listing decks uses a paginated scan of the decks table filtered by owner. Every deck requires a numeric `cardCount`. Set it to `0` when creating an empty deck. Creating a card increments this counter and checks ownership in the same transaction as the conditional card insert. Duplicate cards and reviews leave the count unchanged.
+
+Cards are returned in DynamoDB sort key order by `back`. Card writes check deck ownership in the same transaction as the write. No secondary index is required.
 
 Grant the runtime identity these DynamoDB actions on the corresponding resources.
 
@@ -62,7 +64,7 @@ Grant the runtime identity these DynamoDB actions on the corresponding resources
 | --- | --- |
 | Users table | `GetItem`, `PutItem` |
 | User identifiers table | `PutItem` |
-| Decks table | `GetItem`, `Scan`, `ConditionCheckItem` |
+| Decks table | `GetItem`, `Scan`, `ConditionCheckItem`, `UpdateItem` |
 | Cards table | `Query`, `GetItem`, `PutItem`, `UpdateItem` |
 
 ## Using the API
@@ -82,7 +84,7 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | Method and path | Purpose |
 | --- | --- |
 | `GET /get-username` | Get the signed-in user's ID and username. |
-| `GET /user-decks` | List the user's decks and their card counts. |
+| `GET /user-decks` | List the user's decks with the stored `CardCount` for each deck. |
 | `GET /lookup/{word}` | Generate suggested card fields without saving them. Optional query parameters: `responseLanguage` (default `en`) and `translationLanguages` (language codes). |
 | `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Translations` (JSON text) and `image` (file). |
 | `GET /all-cards/{deckId}` | List every card in a deck. |
@@ -95,7 +97,7 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 **First deck** — After registration, copy `userId` from `/get-username`. In the DynamoDB console create an item in `flashcard-decks` with an unused positive integer deck ID and that owner ID, both stored as strings. For example, in the console's plain JSON view use the following shape and substitute your IDs.
 
 ```json
-{"deckId":"104","userId":"33a3fe52-5397-4d31-985e-bf09d1d099fc","name":"Vocabulary","description":"Words to review"}
+{"deckId":"104","userId":"33a3fe52-5397-4d31-985e-bf09d1d099fc","name":"Vocabulary","description":"Words to review","cardCount":0}
 ```
 
 Use the `DeckID` from `/user-decks` when adding cards. Each deck can have only one card with a given exact `Back`. Case, accents and whitespace are significant. For example, `schon` and `schön` can coexist. A card back must be nonblank and fit in 1,024 UTF-8 bytes.
