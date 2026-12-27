@@ -1,10 +1,5 @@
-// outputs.tf
-// ----------------------------------------------------------------------------
-// Outputs make it easier to use values from this configuration after apply.
-// You’ll see these printed at the end of `terraform apply` and you can also
-// reference them from parent modules if you wrap this as a module.
-// ----------------------------------------------------------------------------
-output "instance_id" {
-  // The unique ID of the created EC2 instance
-  value = aws_instance.this.id
-}
+output "instance_id" { value = aws_instance.this.id }
+output "public_ip" { value = aws_eip.this.public_ip }
+output "ecr_repository_url" { value = aws_ecr_repository.app.repository_url }
+output "app_parameter_name" { value = local.parameter_name }
+output "site_parameter_name" { value = local.site_parameter_name }

@@ -5,6 +5,14 @@ build/
 !**/src/main/**/build/
 !**/src/test/**/build/
 .env
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform/
+*.tfvars
+*.tfvars.json
+!*.example.tfvars
+__pycache__/
 
 ### STS ###
 .apt_generated

@@ -1,0 +1,41 @@
+services:
+  app:
+    image: ${APP_IMAGE:?Set APP_IMAGE when deploying}
+    restart: unless-stopped
+    env_file:
+      - ./app.env
+    environment:
+      PORT: "3000"
+      AWS_REGION: ${AWS_REGION:?}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:?}
+      DYNAMODB_USERS_TABLE: ${DYNAMODB_USERS_TABLE:?}
+      DYNAMODB_USER_IDENTIFIERS_TABLE: ${DYNAMODB_USER_IDENTIFIERS_TABLE:?}
+      DYNAMODB_DECKS_TABLE: ${DYNAMODB_DECKS_TABLE:?}
+      DYNAMODB_CARDS_TABLE: ${DYNAMODB_CARDS_TABLE:?}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

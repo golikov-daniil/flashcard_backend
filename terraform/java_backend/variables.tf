@@ -1,50 +1,46 @@
-// variables.tf
-
 variable "region" {
-  description = "AWS region"
-  type        = string
-  default     = "us-west-2"
+  type    = string
+  default = "us-west-2"
 }
 
-variable "instance_name" {
-  // Value used for the EC2 Name tag so it's easy to spot in the console.
-  description = "Name tag for the instance"
+variable "name" {
+  description = "Unique prefix for this deployment's AWS resources."
   type        = string
-  default     = "ec2-java"
+  default     = "flashcard-backend"
 }
 
-variable "key_name" {
-  description = "Existing EC2 key pair name for SSH"
+variable "s3_bucket_name" {
+  description = "Existing S3 bucket for card images."
   type        = string
-  default = "ec2-demo"
-}
-
-variable "ingress_cidr_ssh" {
-  description = "CIDR allowed to SSH"
-  type        = string
-  default     = "0.0.0.0/0"
-}
-
-variable "iam_role_name" {
-  description = "Name of an existing IAM role to attach to the EC2 instance via an instance profile"
-  type        = string
-  default     = "ec2-java-backend-role"
 }
 
 variable "instance_type" {
-  description = "EC2 instance type"
+  description = "x86_64 EC2 instance type; size according to measured memory and load."
   type        = string
-  default     = "t3.micro"
-}
-# ALB variables
-
-variable "target_group_arn" {
-  description = "ARN of an existing ALB target group for this instance"
-  type        = string
+  default     = "t3.small"
 }
 
-variable "alb_security_group_id" {
-  description = "Security group id of the ALB that is allowed to reach this instance on HTTP"
-  type        = string
+variable "root_volume_gb" {
+  type    = number
+  default = 20
+  validation {
+    condition     = var.root_volume_gb >= 8
+    error_message = "The root volume must be at least 8 GiB."
+  }
 }
 
+variable "table_names" {
+  description = "Existing DynamoDB tables in the selected region."
+  type = object({
+    users            = string
+    user_identifiers = string
+    decks            = string
+    cards            = string
+  })
+  default = {
+    users            = "flashcard-users"
+    user_identifiers = "flashcard-user-identifiers"
+    decks            = "flashcard-decks"
+    cards            = "flashcard-cards"
+  }
+}
