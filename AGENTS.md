@@ -33,6 +33,8 @@ Use JDK 21 and the Gradle wrapper from the repository root. Tests mirror the app
 - Keep tests independent of live cloud services. Gradle selects the `test` profile. `config/TestS3Config` supplies mock `DynamoDbClient`, `S3Client` and `GeminiService` beans. The Docker image build skips tests, so it is not a substitute for the Gradle checks.
 - [CI](.github/workflows/ci.yml) builds the application. The AWS infrastructure definitions in `terraform/java_backend/` are separate from local development. Do not apply infrastructure changes as part of routine verification.
 
+The GitHub Actions workflow builds and tests on pushes to `main`, pushes a uniquely tagged image to ECR, and invokes `/opt/flashcard/deploy.py` through Systems Manager. Repository variables `AWS_ACCOUNT_ID` and `EC2_INSTANCE_ID` identify the target; repository secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` supply AWS credentials, with `AWS_SESSION_TOKEN` required only for temporary credentials. Use a dedicated least-privilege identity in the same account with ECR push permissions, `ssm:SendCommand` for `AWS-RunShellScript` and the target instance, and `ssm:GetCommandInvocation`. Run Command can execute commands on the instance, so protect the credentials and `main` branch. The workflow verifies the API's local health endpoint after deployment. Changes to EC2 bootstrap-generated files still need to be installed separately on the running instance.
+
 ## Local development
 
 The API connects to **live DynamoDB tables** in `us-west-2` by default. Registration, card creation and reviews write to those tables. Select development tables for testing.

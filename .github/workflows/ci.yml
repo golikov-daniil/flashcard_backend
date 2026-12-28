@@ -9,78 +9,156 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Keep deployments from overlapping; let an active deployment finish.
+  group: flashcard-production
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       SPRING_PROFILES_ACTIVE: test
+      AWS_REGION: us-west-2
+      # Non-secret repository variables identify the deployment target.
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Print welcome message
-        run: |
-          echo "======================================"
-          echo "🚀 CI/CD Pipeline Started!"
-          echo "======================================"
-          echo "Repository: ${{ github.repository }}"
-          echo "Branch: ${{ github.ref_name }}"
-          echo "Commit SHA: ${{ github.sha }}"
-          echo "Commit Message: ${{ github.event.head_commit.message }}"
-          echo "Triggered by: ${{ github.actor }}"
-          echo "======================================"
-
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
-      - name: Build with Gradle
-        # Give Maven Central's HTTP 429s more time to clear before Gradle gives up.
+      - name: Build and test
+        # The Dockerfile skips tests, so run them before publishing an image.
         run: >-
           ./gradlew
           -Dorg.gradle.internal.repository.max.tentatives=4
           -Dorg.gradle.internal.repository.initial.backoff=10000
           clean build
 
-      - name: Build success message
+      - name: Check deployment settings
+        # A manually dispatched run on another branch can build but cannot deploy.
+        if: github.ref == 'refs/heads/main'
         run: |
-          echo "======================================"
-          echo "✅ Build completed successfully!"
-          echo "======================================"
-          echo "JAR file location: build/libs/"
-          ls -lh build/libs/*.jar
-          echo "======================================"
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo 'Set the AWS_ACCOUNT_ID repository variable.' >&2; exit 1; }
+          [[ "$EC2_INSTANCE_ID" =~ ^i-[0-9a-f]{8,17}$ ]] || { echo 'Set the EC2_INSTANCE_ID repository variable.' >&2; exit 1; }
 
-      # - name: Copy jar to EC2
-      #   env:
-      #     EC2_HOST: ${{ secrets.EC2_HOST }}
-      #     EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-      #   run: |
-      #     echo "$EC2_SSH_KEY" > key.pem
-      #     chmod 600 key.pem
-      #
-      #     echo "Uploading build/libs/app.jar to EC2..."
-      #
-      #     scp -o StrictHostKeyChecking=no -i key.pem \
-      #       build/libs/app.jar ubuntu@$EC2_HOST:/opt/myapp/app.jar
+      - name: Configure AWS credentials
+        if: github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # Store these in GitHub repository secrets; the session token is optional.
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
 
-      # - name: Restart app service on EC2
-      #   env:
-      #     EC2_HOST: ${{ secrets.EC2_HOST }}
-      #     EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-      #   run: |
-      #     echo "$EC2_SSH_KEY" > key.pem
-      #     chmod 600 key.pem
-      #
-      #     ssh -o StrictHostKeyChecking=no -i key.pem ubuntu@$EC2_HOST "
-      #       sudo systemctl daemon-reload
-      #       sudo systemctl restart myapp.service
-      #       sudo systemctl status myapp.service --no-pager
-      #     "
+      - name: Build and push container image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          # Stop on unhandled errors (-e), missing variables (-u), or a failed
+          # command anywhere in a pipe (pipefail).
+          set -euo pipefail
 
+          # $(...) captures the command's output. Ask AWS which account the
+          # credentials belong to; --query and --output return just its ID.
+          actual_account=$(aws sts get-caller-identity --query Account --output text)
+          # [[ ... ]] checks the IDs match. If not, || runs the commands in
+          # braces: print an error to stderr (>&2) and fail the step (exit 1).
+          [[ "$actual_account" == "$AWS_ACCOUNT_ID" ]] || { echo 'AWS credentials belong to the wrong account.' >&2; exit 1; }
+
+          # ECR does not allow an existing tag to be overwritten. GitHub supplies
+          # the commit SHA, workflow run ID and attempt number to make each tag
+          # identifiable and unique, even when a workflow is retried.
+          image_tag="github-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Construct the ECR registry address from the account ID and region.
+          registry="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+          # Get a temporary ECR password and pipe it directly to Docker, so Docker
+          # can push to this registry without putting the password in an argument.
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry"
+          # Build for the EC2 instance's architecture. -t names the image with
+          # its registry, repository and tag; . uses this repository as context.
+          docker build --platform linux/amd64 -t "$registry/flashcard-backend:$image_tag" .
+          # Upload the tagged image so the EC2 instance can pull it.
+          docker push "$registry/flashcard-backend:$image_tag"
+          # Appending to GITHUB_ENV makes IMAGE_TAG available to later steps in
+          # this job, so the deployment pulls exactly the image just pushed.
+          echo "IMAGE_TAG=$image_tag" >> "$GITHUB_ENV"
+
+      - name: Deploy on EC2
+        if: github.ref == 'refs/heads/main'
+        run: |
+          # Fail on unhandled errors, unset variables and failures within pipes.
+          set -euo pipefail
+
+          # The tag will be inserted into a command run on EC2. Only allow valid
+          # image-tag characters: a letter, digit or underscore first, followed
+          # by up to 127 letters, digits, underscores, dots or hyphens.
+          [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
+
+          # This is a command string for EC2, not a check run on the GitHub runner.
+          # After deployment, repeatedly use docker exec and wget to request the
+          # API's health endpoint inside its container. Retry every 5 seconds for
+          # up to 180 seconds. This checks the API, not Caddy or public HTTPS.
+          health_check="timeout 180 sh -c 'until docker exec flashcard-app-1 wget -q -O /dev/null http://127.0.0.1:3000/actuator/health; do sleep 5; done'"
+
+          # Build the JSON parameters for Systems Manager using jq. --arg safely
+          # passes each shell variable as a JSON string. EC2 runs these commands
+          # in order: stop on error, deploy the image tag, then check its health.
+          parameters=$(jq -cn --arg tag "$IMAGE_TAG" --arg health "$health_check" \
+            '{commands: ["set -e", ("/usr/bin/python3 /opt/flashcard/deploy.py " + $tag), $health]}')
+
+          # Ask Systems Manager to run the commands on this EC2 instance without
+          # SSH. The deployment script fetches settings from Parameter Store,
+          # pulls the specified image from ECR and starts it with Docker Compose.
+          # send-command starts the work asynchronously; capture its command ID
+          # so we can look up the result rather than assuming it succeeded.
+          command_id=$(aws ssm send-command --region "$AWS_REGION" \
+            --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript \
+            --parameters "$parameters" --query 'Command.CommandId' --output text)
+          echo "Systems Manager command: $command_id"
+
+          # Save AWS CLI errors in a temporary file. The EXIT trap removes it
+          # when this step ends, whether the deployment succeeds or fails.
+          error_file=$(mktemp)
+          trap 'rm -f "$error_file"' EXIT
+          # SECONDS is Bash's elapsed-time counter. Give the whole remote command
+          # 10 minutes, including the separate 180-second API health check.
+          deadline=$((SECONDS + 600))
+
+          # Poll Systems Manager until the remote commands finish or time runs out.
+          while (( SECONDS < deadline )); do
+            # Capture the JSON response in result; redirect CLI errors (2>) to
+            # the temporary file. The if handles a failed lookup without exiting.
+            if result=$(aws ssm get-command-invocation --region "$AWS_REGION" \
+                --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" \
+                --output json 2>"$error_file"); then
+              # <<< feeds the response to jq; -r returns the status as plain text.
+              status=$(jq -r '.Status' <<< "$result")
+              case "$status" in
+                # Success finishes this GitHub step successfully.
+                Success) echo 'Deployment and health check succeeded.'; exit 0 ;;
+                # These statuses mean the command is still waiting or running.
+                Pending|InProgress|Delayed) ;;
+                # For any other status, print EC2's output and fail the step.
+                *) jq -r '.StandardOutputContent, .StandardErrorContent' <<< "$result" >&2; exit 1 ;;
+              esac
+            # A new invocation may take a moment to become visible. Retry that
+            # specific error; print and fail immediately for other AWS errors.
+            elif ! grep -q 'InvocationDoesNotExist' "$error_file"; then
+              cat "$error_file" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          # The deadline expired before Systems Manager reported success.
+          echo 'Timed out waiting for the EC2 deployment.' >&2
+          exit 1
