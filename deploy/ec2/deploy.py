@@ -12,7 +12,6 @@ import tempfile
 
 DEPLOY_DIR = Path("/opt/flashcard")
 IMAGE_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
-HOSTNAME = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}\Z")
 
 
 def read_settings(path):
@@ -64,16 +63,13 @@ def deploy(tag):
     os.chdir(DEPLOY_DIR)
     settings = read_settings(DEPLOY_DIR / "settings.env")
     region = settings["AWS_REGION"]
-    hostname = get_parameter(settings["SITE_PARAMETER_NAME"], region).strip()
-    if not HOSTNAME.fullmatch(hostname):
-        raise ValueError("The site-address parameter must contain a public DNS hostname")
     runtime_settings = get_parameter(settings["PARAMETER_NAME"], region, decrypt=True)
 
     repository = settings["ECR_REPOSITORY"]
     image = f"{repository}:{tag}"
     environment = os.environ.copy()
     environment.update(settings)
-    environment.update(APP_IMAGE=image, SITE_ADDRESS=hostname)
+    environment.update(APP_IMAGE=image)
 
     # Keep ECR's short-lived Docker login in a private temporary directory.
     with tempfile.TemporaryDirectory(prefix="flashcard-docker-") as docker_config:
@@ -87,10 +83,11 @@ def deploy(tag):
             input=password, check=True, text=True, env=environment,
         )
         write_runtime_settings(runtime_settings)
-        subprocess.run(["docker", "compose", "pull"], check=True, env=environment)
-        subprocess.run(["docker", "compose", "up", "-d", "--remove-orphans"], check=True, env=environment)
+        compose = ["docker", "compose", "-p", "flashcard", "-f", "api-compose.yaml"]
+        subprocess.run([*compose, "pull", "app"], check=True, env=environment)
+        subprocess.run([*compose, "up", "-d", "--no-deps", "app"], check=True, env=environment)
 
-    print(f"Started {image} for https://{hostname}.")
+    print(f"Started API image {image}.")
 
 
 def main():

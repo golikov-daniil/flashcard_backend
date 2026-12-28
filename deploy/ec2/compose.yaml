@@ -12,30 +12,15 @@ services:
       DYNAMODB_USER_IDENTIFIERS_TABLE: ${DYNAMODB_USER_IDENTIFIERS_TABLE:?}
       DYNAMODB_DECKS_TABLE: ${DYNAMODB_DECKS_TABLE:?}
       DYNAMODB_CARDS_TABLE: ${DYNAMODB_CARDS_TABLE:?}
+    networks:
+      - flashcard
     logging:
       driver: json-file
       options:
         max-size: 10m
         max-file: "3"
 
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-
-volumes:
-  caddy_data:
-  caddy_config:
+networks:
+  flashcard:
+    external: true
+    name: flashcard_default

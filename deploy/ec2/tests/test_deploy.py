@@ -22,19 +22,16 @@ class DeploymentTest(unittest.TestCase):
         (self.path / "settings.env").write_text(
             "AWS_REGION=us-west-2\n"
             "ECR_REPOSITORY=123456789012.dkr.ecr.us-west-2.amazonaws.com/flashcard\n"
-            "PARAMETER_NAME=/flashcard/app-env\n"
-            "SITE_PARAMETER_NAME=/flashcard/site-address\n",
+            "PARAMETER_NAME=/flashcard/app-env\n",
             encoding="utf-8",
         )
 
-    def test_fetches_current_site_and_deploys_without_exposing_runtime_secrets(self):
+    def test_deploys_only_api_without_exposing_runtime_secrets(self):
         calls = []
 
         def run(command, **kwargs):
             calls.append((command, kwargs))
             if command[:3] == ["aws", "ssm", "get-parameter"]:
-                if "/flashcard/site-address" in command:
-                    return subprocess.CompletedProcess(command, 0, "api.example.com\n", "")
                 return subprocess.CompletedProcess(command, 0, "JWT_SECRET=test-secret\n", "")
             if command[:3] == ["aws", "ecr", "get-login-password"]:
                 return subprocess.CompletedProcess(command, 0, "temporary-password\n", "")
@@ -48,29 +45,28 @@ class DeploymentTest(unittest.TestCase):
         ):
             deploy.deploy("release-123")
 
-        site_call = calls[0][0]
-        secret_call = calls[1][0]
-        self.assertIn("/flashcard/site-address", site_call)
-        self.assertNotIn("--with-decryption", site_call)
+        secret_call = calls[0][0]
         self.assertIn("/flashcard/app-env", secret_call)
         self.assertIn("--with-decryption", secret_call)
         compose_calls = [(command, options) for command, options in calls if command[:2] == ["docker", "compose"]]
-        self.assertEqual([command[2] for command, _ in compose_calls], ["pull", "up"])
-        self.assertEqual(compose_calls[-1][1]["env"]["SITE_ADDRESS"], "api.example.com")
+        self.assertEqual([command[6] for command, _ in compose_calls], ["pull", "up"])
+        self.assertTrue(all(command[2:6] == ["-p", "flashcard", "-f", "api-compose.yaml"] for command, _ in compose_calls))
+        self.assertTrue(all(command[-1] == "app" for command, _ in compose_calls))
+        self.assertNotIn("--remove-orphans", compose_calls[-1][0])
         self.assertTrue(compose_calls[-1][1]["env"]["APP_IMAGE"].endswith(":release-123"))
         self.assertNotIn("JWT_SECRET", compose_calls[-1][1]["env"])
         self.assertEqual((self.path / "app.env").read_text(encoding="utf-8"), "JWT_SECRET=test-secret\n")
         self.assertEqual(stat.S_IMODE((self.path / "app.env").stat().st_mode), 0o600)
         self.assertFalse(os.path.exists(compose_calls[-1][1]["env"]["DOCKER_CONFIG"]))
 
-    def test_invalid_hostname_stops_before_replacing_existing_settings(self):
+    def test_parameter_failure_preserves_existing_settings(self):
         (self.path / "app.env").write_text("existing\n", encoding="utf-8")
         with (
             patch.object(deploy, "DEPLOY_DIR", self.path),
             patch.object(deploy.os, "chdir"),
-            patch.object(deploy, "get_parameter", return_value="https://invalid.example.com"),
+            patch.object(deploy, "get_parameter", side_effect=ValueError("parameter unavailable")),
         ):
-            with self.assertRaisesRegex(ValueError, "public DNS hostname"):
+            with self.assertRaisesRegex(ValueError, "parameter unavailable"):
                 deploy.deploy("release-123")
         self.assertEqual((self.path / "app.env").read_text(encoding="utf-8"), "existing\n")
 

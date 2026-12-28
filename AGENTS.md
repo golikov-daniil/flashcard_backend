@@ -31,7 +31,7 @@ Use JDK 21 and the Gradle wrapper from the repository root. Tests mirror the app
 
 - Add regression coverage for changed behavior, including the relevant error or boundary case. `FlashcardControllerTest` uses MockMvc with filters disabled, so it does not verify authentication. Use a filter-enabled test for access rules.
 - Keep tests independent of live cloud services. Gradle selects the `test` profile. `config/TestS3Config` supplies mock `DynamoDbClient`, `S3Client` and `GeminiService` beans. The Docker image build skips tests, so it is not a substitute for the Gradle checks.
-- [CI](.github/workflows/ci.yml) builds the application. The AWS infrastructure definitions in `terraform/java_backend/` are separate from local development. Do not apply infrastructure changes as part of routine verification.
+- [CI](.github/workflows/ci.yml) builds the application. Shared AWS infrastructure is maintained in the separate `flashcard-infra` repository. Do not apply infrastructure changes as part of routine verification.
 
 The GitHub Actions workflow builds and tests on pushes to `main`, pushes a uniquely tagged image to ECR, and invokes `/opt/flashcard/deploy.py` through Systems Manager. Repository variables `AWS_ACCOUNT_ID` and `EC2_INSTANCE_ID` identify the target; repository secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` supply AWS credentials, with `AWS_SESSION_TOKEN` required only for temporary credentials. Use a dedicated least-privilege identity in the same account with ECR push permissions, `ssm:SendCommand` for `AWS-RunShellScript` and the target instance, and `ssm:GetCommandInvocation`. Run Command can execute commands on the instance, so protect the credentials and `main` branch. The workflow verifies the API's local health endpoint after deployment. Changes to EC2 bootstrap-generated files still need to be installed separately on the running instance.
 
@@ -63,87 +63,18 @@ To run on the host, set the application settings and AWS credentials in your she
 
 Image requests require the bucket name, region and S3 read/write access. Word lookups require a working Gemini model and API key. The `unused` placeholders allow startup while those services are unconfigured.
 
-## Deploy to EC2 with Caddy
+## Deployment
 
-The `terraform/java_backend` stack creates one Amazon Linux 2023 x86-64 instance, an Elastic IP, an ECR repository and an instance role. Caddy obtains and renews a free HTTPS certificate for your domain. There is no load balancer or Route 53 hosted zone. Docker restarts the containers after a reboot. This is a single-server deployment: instance failure and deployments can cause downtime. EC2, public IPv4, EBS, ECR and application services incur charges; an allocated Elastic IP is billed even while idle.
+The API deployment script and Compose file live in `deploy/ec2/`. The GitHub
+Actions workflow builds and pushes an immutable API image and sends this
+commit's deployment files to EC2 through Systems Manager. The deployment
+script fetches runtime settings from Parameter Store and updates only the API
+container. Caddy and hostnames are managed by the infrastructure repository.
 
-Review Terraform plans before applying them. An AMI change or an explicit instance replacement loses the instance's local files and Caddy certificate data.
-
-Prerequisites: a domain you control, AWS CLI, Terraform, Docker with Buildx, the Session Manager plugin for the AWS CLI, and existing DynamoDB tables and S3 bucket in the selected region. The stack uses the default VPC and requires a subnet with an internet gateway and outbound access. It creates no tables, bucket or DNS records. The deploying AWS principal needs permissions to provision these resources, push to ECR and start an SSM session. The instance uses IMDSv2 and has no inbound SSH rule.
-
-To check the infrastructure configuration without creating resources, run `terraform -chdir=terraform/java_backend test` after initialization. The mocked-provider tests require Terraform 1.7 or newer.
-
-1. Create an untracked `terraform/java_backend/deployment.tfvars`:
-
-   ```hcl
-   region         = "us-west-2"
-   s3_bucket_name = "your-existing-image-bucket"
-   # Optional: set table_names if they differ from the defaults in variables.tf.
-   ```
-
-   Then review the plan and apply it when ready:
-
-   ```sh
-   cd terraform/java_backend
-   terraform init
-   terraform plan -var-file=deployment.tfvars -out=deployment.tfplan
-   terraform apply deployment.tfplan
-   ```
-
-   Treat the state and saved plan as sensitive. At the DNS provider, add an **A record** for the API hostname pointing to `terraform output -raw public_ip` (the Elastic IP). For `api.example.com`, the record name is typically `api`. If this hostname has a stale AAAA record, remove it or point it at a working IPv6 endpoint. Do not disturb records for other services. DNS is managed outside Terraform. Allow time for propagation before starting Caddy; certificate issuance requires the hostname to resolve to this instance and ports 80 and 443 to be reachable. The Elastic IP remains stable across instance stops and starts while allocated; releasing or replacing it requires a DNS update.
-
-   Create the non-secret SSM `String` parameter independently of Terraform, using the intended API hostname:
-
-   ```sh
-   aws ssm put-parameter --region us-west-2 \
-     --name "$(terraform output -raw site_parameter_name)" --type String \
-     --value "api.example.com"
-   ```
-
-   The deployment script reads this parameter on every deployment. To change the hostname later, update the SSM parameter with `--overwrite`, update DNS, then rerun the script with the current image tag. Terraform does not manage or restore the parameter value, and destroying the stack does not delete it. Caddy is recreated when its hostname changes; expect a short interruption while the certificate is issued.
-
-2. Store runtime secrets as one SSM Parameter Store `SecureString`, using the default AWS-managed SSM encryption key. On your own machine, create a private temporary file containing only these lines, substituting your actual values:
-
-   ```dotenv
-   JWT_SECRET=<base64-secret-with-at-least-32-decoded-bytes>
-   GEMINI_MODEL=<model>
-   GEMINI_API_KEY=<api-key>
-   ```
-
-   Keep `JWT_SECRET` stable across deployments or existing sessions will become invalid. Do not include AWS access keys: the app uses the instance role. Store the file without committing it, then upload and securely remove your local copy according to your environment's practices:
-
-   ```sh
-   aws ssm put-parameter --region us-west-2 \
-     --name "$(terraform output -raw app_parameter_name)" --type SecureString \
-     --value file://path/to/private-app.env
-   ```
-
-   Use `--overwrite` when updating the parameter, then redeploy to refresh the running container. The default key is assumed; a customer-managed KMS key needs additional permissions. Do not put secrets in Terraform variables, user data, shell history, or Session Manager command logs.
-
-3. From the repository root, build the tested app image for the instance's x86-64 architecture and push it. Use a new tag for every image; the ECR repository enforces immutable tags. Substitute your region and a unique tag:
-
-   ```sh
-   ./gradlew clean build
-   repo=$(terraform -chdir=terraform/java_backend output -raw ecr_repository_url)
-   tag="$(git rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M%S)"
-   aws ecr get-login-password --region us-west-2 | docker login --username AWS --password-stdin "${repo%%/*}"
-   docker buildx build --platform linux/amd64 --push -t "$repo:$tag" .
-   printf 'Image tag: %s\n' "$tag"
-   ```
-
-4. Wait for cloud-init to finish and the instance to show as online in Systems Manager. Start a Session Manager session, then deploy the tag printed above:
-
-   ```sh
-   aws ssm start-session --region us-west-2 --target "$(terraform -chdir=terraform/java_backend output -raw instance_id)"
-   # Inside the session:
-   sudo /opt/flashcard/deploy.py YOUR_IMAGE_TAG
-   sudo docker ps
-   sudo docker logs --tail 100 flashcard-app-1
-   ```
-
-   The Compose project name is normally `flashcard`; confirm actual names with `sudo docker ps`. Check `https://api.example.com/actuator/health` using your own hostname. If startup fails, inspect the app and Caddy container logs and `/var/log/cloud-init-output.log`. Bootstrap installs Docker and Compose from the internet and runs only on first boot.
-
-For later releases, repeat steps 3 and 4. Redeploy an earlier tag to roll back the image; this does not roll back data or secrets. Runtime configuration is fetched from Parameter Store at deployment time and written root-readable on the instance; existing containers restart from their stored configuration after a host reboot. Terraform intentionally ignores subsequent user-data changes to prevent routine edits from replacing the server. Update the running instance's bootstrap-generated files separately; a newly replaced instance receives the current bootstrap. Protect access to the instance, Parameter Store, ECR and Session Manager. Container logs are rotated locally; configure external monitoring and a host-patching routine for your needs.
+Terraform, Caddy and the shared Compose configuration live in the separate
+[flashcard-infra](https://github.com/golikov-daniil/flashcard-infra) repository. See its README for the infrastructure layout,
+state, bootstrap and shared-configuration update procedure. The frontend
+repository owns its own deployment script and Compose configuration.
 
 ## DynamoDB setup
 
