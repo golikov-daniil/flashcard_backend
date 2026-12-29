@@ -43,10 +43,11 @@ public class GeminiService {
         return parseGeminiResponse(word, responseText);
     }
 
-    private String buildLookupPrompt(String word, String responseLang, List<String> translateTo) {
+    static String buildLookupPrompt(String word, String responseLang, List<String> translateTo) {
+        String definitionLanguage = "word_language".equals(responseLang) ? "the language of WORD" : responseLang;
         if (translateTo == null || translateTo.isEmpty()) {
             return "You generate flashcard fields. Respond only with strict JSON and no extra text.\n\n" +
-                    String.format("WORD: '%s'\nRESPONSE_LANGUAGE: %s\n\n", word, responseLang) +
+                    String.format("WORD: '%s'\nRESPONSE_LANGUAGE: %s\n\n", word, definitionLanguage) +
                     "Hard requirements:\n" +
                     "- Front MUST be a meaning/definition (NOT a translation) written in RESPONSE_LANGUAGE.\n" +
                     "- If RESPONSE_LANGUAGE is 'en', Front MUST be in English.\n\n" +
@@ -71,10 +72,10 @@ public class GeminiService {
 
         String targets = String.join(",", translateTo);
         return "You generate flashcard fields. Respond only with strict JSON and no extra text.\n\n" +
-                String.format("WORD: '%s'\nRESPONSE_LANGUAGE: %s\nTRANSLATION_TARGETS: %s\n\n", word, responseLang, targets) +
+                String.format("WORD: '%s'\nRESPONSE_LANGUAGE: %s\nTRANSLATION_TARGETS: %s\n\n",
+                        word, definitionLanguage, targets) +
                 "Hard requirements:\n" +
                 "- Front MUST be a meaning/definition (NOT a translation) written in RESPONSE_LANGUAGE.\n" +
-                "- Front MUST NOT be written in any language listed in TRANSLATION_TARGETS.\n" +
                 "- Translations are ONLY placed in the Translations object; they must NOT affect Front/Example/Synonyms/etc.\n" +
                 "- If RESPONSE_LANGUAGE is 'en', Front MUST be in English.\n\n" +
                 "Example (for clarity only; do not include in output):\n" +

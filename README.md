@@ -8,6 +8,7 @@ A Java 21 / Spring Boot API for a vocabulary flashcard app. It stores decks and 
 - Stores flashcards with a front, back, review stage, translations and optional images.
 - Returns cards that are due for review and updates their schedules when a user remembers or forgets them.
 - Provides AI-assisted word lookup when Gemini is configured.
+- Optionally lets users preview and save vocabulary cards from Discord.
 
 Amazon DynamoDB stores users, decks, cards and review progress. Amazon S3 stores card images. The API runs in a container; its AWS deployment uses EC2, Docker Compose and Caddy for HTTPS.
 
@@ -37,6 +38,14 @@ Deleting a card removes its record and referenced S3 image and decrements its de
 Deleting a deck removes its cards and the S3 objects referenced by them. If deletion fails, retry it to finish removing the remaining cards and images. S3 versioning, if enabled, retains older object versions.
 
 Card creation accepts `Translations` as JSON text and returns translations as a map. A review requires `DeckID`, `Back` and `Remembered`. User IDs are strings; a card is identified by its numeric deck ID and exact, case-sensitive back text.
+
+## Discord
+
+1. Run `/link` and open **Connect Flashcard**. Sign in on the Flashcard site, then copy the one-time code into the `code` option of `/link` in Discord. The code expires after five minutes.
+2. Run `/lookup word:schlüpfte` for a private preview. The definition defaults to English. Use the `response-language` menu to choose a definition language, including **Language of the word**. Use the `translate-into` menu for one target language or choose **Multiple languages** to open a multi-select menu. Choose a deck from **Choose a deck to save**. A preview is available for 15 minutes or until your next lookup. Create your first deck in the Flashcard app.
+3. Run `/unlink` to disconnect your Discord account.
+
+The `discord-bot` Gradle module handles Discord interactions. The same Spring Boot process runs the bot and the API, and both use the same Gemini lookup and card storage. [Discord setup and deployment](AGENTS.md#discord-setup)
 
 ## Review schedule
 

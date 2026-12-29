@@ -8,12 +8,14 @@ WORKDIR /app
 # Copy build configuration first (leverages Docker layer caching)
 COPY gradlew build.gradle settings.gradle ./
 COPY gradle ./gradle
+COPY discord-bot/build.gradle ./discord-bot/build.gradle
 
 # Pre-fetch dependencies (won't fail build if something is unresolved yet)
 RUN ./gradlew --no-daemon dependencies || true
 
 # Copy application source
 COPY src ./src
+COPY discord-bot/src ./discord-bot/src
 
 # Build the bootable jar (skip tests for container build speed; run tests in CI)
 RUN ./gradlew --no-daemon bootJar -x test

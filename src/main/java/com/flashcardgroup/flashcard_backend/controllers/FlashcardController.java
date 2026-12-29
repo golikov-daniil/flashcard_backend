@@ -3,9 +3,9 @@ package com.flashcardgroup.flashcard_backend.controllers;
 import com.flashcardgroup.flashcard_backend.dto.DeckDTO;
 import com.flashcardgroup.flashcard_backend.dto.FlashcardDTO;
 import com.flashcardgroup.flashcard_backend.dto.FlashcardForm;
-import com.flashcardgroup.flashcard_backend.model.Flashcard;
 import com.flashcardgroup.flashcard_backend.security.SignedInUser;
 import com.flashcardgroup.flashcard_backend.service.DataService;
+import com.flashcardgroup.flashcard_backend.service.FlashcardCreation;
 import com.flashcardgroup.flashcard_backend.service.ImageStorageService;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -18,17 +18,16 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+
+import static com.flashcardgroup.flashcard_backend.service.FlashcardCreation.BACK_TOO_LONG;
 
 @RestController
 @CrossOrigin
 public class FlashcardController {
     private static final String DUPLICATE_CARD = "Flashcard with the same back already exists in this deck.";
-    private static final int MAX_BACK_BYTES = 1024;
-    private static final String BACK_TOO_LONG = "Back must be at most 1024 UTF-8 bytes.";
 
     private final DataService dataService;
     private final ImageStorageService imageStorageService;
@@ -43,23 +42,15 @@ public class FlashcardController {
     @PostMapping(value = "/flashcards", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> addFlashcard(@ModelAttribute FlashcardForm form, Authentication auth) throws IOException {
         String userId = auth.getName();
-        if (form.DeckID() == null || form.Front() == null || form.Front().isBlank()
-                || form.Back() == null || form.Back().isBlank()) {
-            return ResponseEntity.badRequest().body("DeckID, Front and Back are required.");
-        }
-        if (form.Back().getBytes(StandardCharsets.UTF_8).length > MAX_BACK_BYTES) {
-            return ResponseEntity.badRequest().body(BACK_TOO_LONG);
+        String validationError = FlashcardCreation.validationError(form.DeckID(), form.Front(), form.Back());
+        if (validationError != null) {
+            return ResponseEntity.badRequest().body(validationError);
         }
         if (!dataService.ownsDeck(form.DeckID(), userId)) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Deck not found");
         }
 
-        var card = new Flashcard();
-        card.setDeckId(form.DeckID());
-        card.setFront(form.Front());
-        card.setBack(form.Back());
-        card.setStage(1);
-        card.setLastReviewed(Instant.now().getEpochSecond());
+        var card = FlashcardCreation.newCard(form.DeckID(), form.Front(), form.Back());
         card.setMetadata(form.Metadata());
         card.setExample(form.Example());
         card.setOccurrenceIndices(form.OccurrenceIndices());
@@ -101,7 +92,7 @@ public class FlashcardController {
         if (request.DeckID() == null || request.Back() == null || request.Back().isBlank()) {
             return ResponseEntity.badRequest().body("DeckID and Back are required.");
         }
-        if (request.Back().getBytes(StandardCharsets.UTF_8).length > MAX_BACK_BYTES) {
+        if (FlashcardCreation.backTooLong(request.Back())) {
             return ResponseEntity.badRequest().body(BACK_TOO_LONG);
         }
         return switch (dataService.deleteCard(request.DeckID(), request.Back(), auth.getName())) {
@@ -125,7 +116,7 @@ public class FlashcardController {
                 || review.Remembered() == null) {
             return ResponseEntity.badRequest().body("DeckID, Back and Remembered are required.");
         }
-        if (review.Back().getBytes(StandardCharsets.UTF_8).length > MAX_BACK_BYTES) {
+        if (FlashcardCreation.backTooLong(review.Back())) {
             return ResponseEntity.badRequest().body(BACK_TOO_LONG);
         }
         String userId = auth.getName();

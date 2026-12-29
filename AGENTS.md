@@ -11,6 +11,7 @@ Application code lives under `src/main/java/com/flashcardgroup/flashcard_backend
 - **Review logic:** `FlashcardController.updateCard` changes the stage and timestamp. `DataService.getReviewableCards` filters the deck using `Flashcard.shouldReview()`. Keep these paths consistent: `LastReviewed` is Unix **seconds**, not milliseconds, and stages range from 1 to 6.
 - **Authentication:** `AuthController` handles registration and login. `UserRepository` stores users by exact username and creates the user and email claim in one transaction. `security/SecurityConfig` defines public routes. `JwtAuthenticationFilter` sets a `SignedInUser` principal with the stable user ID and username. Use the ID for authorization and preserve imported IDs as strings. Keep password hashing behind `PasswordEncoder`.
 - **External services:** `GeminiService` builds the lookup prompt and parses the response into `LookupDTO`. Keep the prompt, parser, and DTO aligned. For images, use `ImageStorageService`; `S3ImageStorageService` handles validation and storage. `ImageNo` is an object key, not a URL.
+- **Discord:** The `discord-bot` Gradle module owns Discord's interaction protocol and chat presentation. The API's `discord/` package handles the Spring endpoints and adapts them to the existing lookup, deck, and card services. `repo/DiscordRepository` stores links, one-time codes, and previews.
 
 ## Preserve the client contract
 
@@ -31,6 +32,7 @@ Use JDK 21 and the Gradle wrapper from the repository root. Tests mirror the app
 
 - Add regression coverage for changed behavior, including the relevant error or boundary case. `FlashcardControllerTest` uses MockMvc with filters disabled, so it does not verify authentication. Use a filter-enabled test for access rules.
 - Keep tests independent of live cloud services. Gradle selects the `test` profile. `config/TestS3Config` supplies mock `DynamoDbClient`, `S3Client` and `GeminiService` beans. The Docker image build skips tests, so it is not a substitute for the Gradle checks.
+- `DiscordFlowTest` uses signed requests and the real security filters. To also exercise the link and draft schema, run `DISCORD_TEST_DYNAMODB_PORT=<local-port> ./gradlew test --tests '*DiscordRepositoryLocalTest' --rerun-tasks` against DynamoDB Local. The test creates and removes its own temporary table on loopback.
 - [CI](.github/workflows/ci.yml) builds the application. Shared AWS infrastructure is maintained in the separate `flashcard-infra` repository. Do not apply infrastructure changes as part of routine verification.
 
 The GitHub Actions workflow builds and tests on pushes to `main`, pushes a uniquely tagged image to ECR, and invokes `/opt/flashcard/deploy.py` through Systems Manager. Repository variables `AWS_ACCOUNT_ID` and `EC2_INSTANCE_ID` identify the target; repository secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` supply AWS credentials, with `AWS_SESSION_TOKEN` required only for temporary credentials. Use a dedicated least-privilege identity in the same account with ECR push permissions, `ssm:SendCommand` for `AWS-RunShellScript` and the target instance, and `ssm:GetCommandInvocation`. Run Command can execute commands on the instance, so protect the credentials and `main` branch. The workflow verifies the API's local health endpoint after deployment. Changes to EC2 bootstrap-generated files still need to be installed separately on the running instance.
@@ -76,6 +78,26 @@ Terraform, Caddy and the shared Compose configuration live in the separate
 state, bootstrap and shared-configuration update procedure. The frontend
 repository owns its own deployment script and Compose configuration.
 
+## Discord setup
+
+Discord is optional and ships in the API image. To enable it:
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. Under **Installation**, enable **User Install**, select **Discord Provided Link**, and add the `applications.commands` scope to the User Install defaults. Use the application ID and public key from **General Information**.
+2. Provision the optional Discord DynamoDB table below and grant the API runtime identity access to it. Use a separate development table for testing. The bot checks expiry timestamps inside the `code` and `cardPreview` maps.
+3. Set these values in the private `.env` for Compose, the shell for `bootRun`, or the API's existing runtime Parameter Store value on EC2. The public HTTPS origin must serve the API and the browser sign-in page. A local deployment needs a public HTTPS tunnel for Discord to reach it.
+
+   ```dotenv
+   DISCORD_ENABLED=true
+   DISCORD_APPLICATION_ID=<application-id>
+   DISCORD_PUBLIC_KEY=<public-key>
+   DISCORD_PUBLIC_BASE_URL=https://api.example.com
+   DYNAMODB_DISCORD_TABLE=flashcard-discord
+   ```
+
+4. After the API starts, set **Interactions Endpoint URL** to `https://api.example.com/discord/interactions` in **General Information**. Discord sends a signed ping to verify it.
+5. Run `python3 scripts/register_discord_commands.py` from the repository root with `DISCORD_APPLICATION_ID` and the app's `DISCORD_BOT_TOKEN` in your shell environment. Keep the token private. The API only needs the application's public key and ID. The script creates or updates the three commands individually.
+6. Open the generated install link and choose **Add to My Apps**. Try `/link` and `/lookup` from a Discord chat.
+
 ## DynamoDB setup
 
 Use existing tables or provision these resources before starting the app. The API returns user IDs as strings and deck IDs as numbers. A card is identified by its deck and exact back text.
@@ -86,6 +108,7 @@ Use existing tables or provision these resources before starting the app. The AP
 | `flashcard-user-identifiers` | `DYNAMODB_USER_IDENTIFIERS_TABLE` | `value` (String, exact email) | `type` (String, always `EMAIL`) | `userId` (String) |
 | `flashcard-decks` | `DYNAMODB_DECKS_TABLE` | `deckId` (String) | — | `userId` (String), `name`, `cardCount` (Number), optional `description` |
 | `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional card fields and transient `deleting` token |
+| `flashcard-discord` (optional) | `DYNAMODB_DISCORD_TABLE` | `discordUserId` (String) | — | `flashcardUserId` (String), `code` (Map), `cardPreview` (Map). Each map includes its own `expiresAt` in Unix seconds. |
 
 Registration generates a UUID and writes the user and email claim in one conditional transaction. A duplicate username or email returns HTTP 409 and leaves both items unchanged. Login reads the user directly by username. Username and email matching is case- and accent-sensitive. Enter your exact username at login.
 
@@ -101,6 +124,7 @@ Grant the runtime identity these DynamoDB actions on the corresponding resources
 | User identifiers table | `PutItem` |
 | Decks table | `GetItem`, `Scan`, `PutItem`, `DeleteItem`, `ConditionCheckItem`, `UpdateItem` |
 | Cards table | `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` |
+| Discord table (when enabled) | `GetItem`, `UpdateItem`, `DeleteItem` |
 
 ## API examples and details
 

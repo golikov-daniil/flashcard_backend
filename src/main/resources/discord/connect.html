@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect Flashcard to Discord</title>
+  <style>
+    body { font: 1rem/1.55 system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #171922; }
+    main { max-width: 28rem; margin: 8vh auto; padding: 2rem; background: white; border-radius: 1rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+    label { display: block; margin-top: 1rem; }
+    input { display: block; width: 100%; box-sizing: border-box; padding: .65rem; font: inherit; }
+    button { margin-top: 1rem; padding: .65rem 1rem; font: inherit; }
+    code { display: block; margin: 1rem 0; overflow-wrap: anywhere; user-select: all; }
+    @media (max-width: 36rem) { main { margin: 1rem; padding: 1.5rem; } }
+  </style>
+  <script defer src="/discord/connect.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Connect Flashcard to Discord</h1>
+    <form id="sign-in" method="post" hidden>
+      <p>Sign in to your Flashcard account to get a one-time code.</p>
+      <label>Username <input name="username" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Get link code</button>
+    </form>
+    <p id="status" role="status"></p>
+    <div id="result" hidden>
+      <p>In Discord, run <strong>/link</strong> and paste this code into the <strong>code</strong> option. The code expires in five minutes.</p>
+      <code id="code"></code>
+      <button id="copy" type="button">Copy code</button>
+    </div>
+    <noscript>Enable JavaScript to get a Discord link code.</noscript>
+  </main>
+</body>
+</html>
