@@ -102,7 +102,7 @@ Discord is optional and ships in the API image. To enable it:
    ```
 
 4. After the API starts, set **Interactions Endpoint URL** to `https://api.example.com/discord/interactions` in **General Information**. Discord sends a signed ping to verify it.
-5. Run `python3 scripts/register_discord_commands.py` from the repository root with `DISCORD_APPLICATION_ID` and the app's `DISCORD_BOT_TOKEN` in your shell environment. Keep the token private. The API only needs the application's public key and ID. The script creates or updates the three commands individually.
+5. Run `python3 scripts/register_discord_commands.py` from the repository root with `DISCORD_APPLICATION_ID` and the app's `DISCORD_BOT_TOKEN` in your shell environment. Keep the token private. The API only needs the application's public key and ID. The script creates or updates the three commands individually; rerun it after deploying changes to command options such as `/lookup`'s optional `context` sentence.
 6. Open the generated install link and choose **Add to My Apps**. Try `/link` and `/lookup` from a Discord chat.
 
 ## DynamoDB setup
@@ -153,7 +153,7 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | `GET /user-decks` | List the user's decks with the stored `CardCount` for each deck. |
 | `POST /decks` | Create a deck using JSON `Name` and optional `Description`. |
 | `DELETE /decks/{deckId}` | Delete an owned deck, its cards and their referenced S3 images; retry if interrupted. |
-| `GET /lookup/{word}` | Generate suggested card fields without saving them. Optional query parameters: `responseLanguage` (default `en`) and `translationLanguages` (language codes). |
+| `GET /lookup/{word}` | Generate suggested card fields without saving them. Optional query parameters: `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). |
 | `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Translations` (JSON text) and `image` (file). |
 | `DELETE /flashcards` | Delete an owned card and its referenced image using JSON `DeckID` and exact `Back`; retry if interrupted. |
 | `GET /all-cards/{deckId}` | List every card in a deck. |

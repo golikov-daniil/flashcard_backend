@@ -9,6 +9,7 @@ import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedExce
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -102,9 +103,11 @@ public class DiscordRepository {
         return beginDraft(discordUserId, id, Map.of("id", text(id), "expiresAt", number(now() + PREVIEW_SECONDS)));
     }
 
-    public Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage) {
+    public Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage, String context) {
         String id = newId();
-        var lookup = AttributeValue.fromM(Map.of("word", text(word), "responseLanguage", text(responseLanguage)));
+        var fields = new HashMap<>(Map.of("word", text(word), "responseLanguage", text(responseLanguage)));
+        if (context != null && !context.isBlank()) fields.put("context", text(context));
+        var lookup = AttributeValue.fromM(fields);
         return beginDraft(discordUserId, id, Map.of("id", text(id),
                 "expiresAt", number(now() + PREVIEW_SECONDS), "lookup", lookup)).map(DraftReservation::id);
     }
@@ -121,7 +124,8 @@ public class DiscordRepository {
             var original = response.attributes();
             var lookup = nested(nested(original, "cardPreview"), "lookup");
             return Optional.of(new PendingLookup(new DraftReservation(id, original.get("flashcardUserId").s()),
-                    lookup.get("word").s(), lookup.get("responseLanguage").s()));
+                    lookup.get("word").s(), lookup.get("responseLanguage").s(),
+                    lookup.containsKey("context") ? lookup.get("context").s() : null));
         } catch (ConditionalCheckFailedException e) {
             return Optional.empty();
         }
@@ -197,7 +201,7 @@ public class DiscordRepository {
 
     public record DraftReservation(String id, String flashcardUserId) {}
 
-    public record PendingLookup(DraftReservation reservation, String word, String responseLanguage) {}
+    public record PendingLookup(DraftReservation reservation, String word, String responseLanguage, String context) {}
 
     public record StoredDraft(String flashcardUserId, String json) {}
 }

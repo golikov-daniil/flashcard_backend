@@ -84,6 +84,11 @@ public final class DiscordBot {
         if (word.isBlank() || word.getBytes(StandardCharsets.UTF_8).length > 1024) {
             return Message.text("Enter a word or phrase that fits in 1,024 UTF-8 bytes.");
         }
+        String context = option(data, "context");
+        if (context.codePointCount(0, context.length()) > 1000) {
+            return Message.text("Context must be at most 1,000 characters.");
+        }
+        if (context.isBlank()) context = null;
         String responseLanguage = option(data, "response-language").strip().toLowerCase(Locale.ROOT);
         if (responseLanguage.isEmpty()) {
             responseLanguage = "en";
@@ -93,7 +98,7 @@ public final class DiscordBot {
         }
         String translationLanguage = option(data, "translate-into");
         if (MULTIPLE_LANGUAGES.equals(translationLanguage)) {
-            return flashcards.beginTranslationSelection(userId, word, responseLanguage)
+            return flashcards.beginTranslationSelection(userId, word, responseLanguage, context)
                     .map(DiscordBot::chooseTranslations).orElseGet(() -> connectMessage(userId));
         }
         if (!translationLanguage.isEmpty() && !LANGUAGES.containsKey(translationLanguage)) {
@@ -101,7 +106,7 @@ public final class DiscordBot {
         }
         List<String> translationLanguages = translationLanguage.isEmpty() ? List.of() : List.of(translationLanguage);
         try {
-            return flashcards.lookup(userId, word, responseLanguage, translationLanguages)
+            return flashcards.lookup(userId, word, responseLanguage, translationLanguages, context)
                     .map(preview -> showPreview(preview, 0))
                     .orElseGet(() -> connectMessage(userId));
         } catch (DiscordFlashcards.PreviewSupersededException e) {

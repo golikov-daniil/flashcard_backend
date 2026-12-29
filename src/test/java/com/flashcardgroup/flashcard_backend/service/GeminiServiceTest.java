@@ -21,4 +21,21 @@ class GeminiServiceTest {
                         "Translations are ONLY placed in the Translations object")
                 .doesNotContain("Front MUST NOT be written in any language listed in TRANSLATION_TARGETS");
     }
+
+    @Test
+    void contextGuidesMeaningWithAndWithoutTranslations() {
+        for (List<String> targets : List.of(List.<String>of(), List.of("fr"))) {
+            assertThat(GeminiService.buildLookupPrompt("bank", "en", targets, "She sat on the bank of the river."))
+                    .contains("She sat on the bank of the river.", "Use CONTEXT to determine the intended meaning of WORD");
+        }
+    }
+
+    @Test
+    void blankOrMissingContextLeavesTheOriginalPromptUnchanged() {
+        for (List<String> targets : List.of(List.<String>of(), List.of("fr"))) {
+            String original = GeminiService.buildLookupPrompt("bank", "en", targets);
+            assertThat(GeminiService.buildLookupPrompt("bank", "en", targets, "  ")).isEqualTo(original);
+            assertThat(GeminiService.buildLookupPrompt("bank", "en", targets, null)).isEqualTo(original);
+        }
+    }
 }

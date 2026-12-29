@@ -39,13 +39,24 @@ Deleting a deck removes its cards and the S3 objects referenced by them. If dele
 
 Card creation accepts `Translations` as JSON text and returns translations as a map. A review requires `DeckID`, `Back` and `Remembered`. User IDs are strings; a card is identified by its numeric deck ID and exact, case-sensitive back text.
 
+For lookup, optional query parameters include `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). The context helps Gemini choose the intended meaning. For example:
+
+```sh
+base=http://localhost:3000
+token='your-login-token'
+curl -G "$base/lookup/bank" -H "Authorization: Bearer $token" \
+  --data-urlencode 'context=She sat on the bank of the river.'
+```
+
 ## Discord
 
 1. Run `/link` and open **Connect Flashcard**. Sign in on the Flashcard site, then copy the one-time code into the `code` option of `/link` in Discord. The code expires after five minutes.
-2. Run `/lookup word:schlüpfte` for a private preview. The definition defaults to English. Use the `response-language` menu to choose a definition language, including **Language of the word**. Use the `translate-into` menu for one target language or choose **Multiple languages** to open a multi-select menu. Choose a deck from **Choose a deck to save**. A preview is available for 15 minutes or until your next lookup. Create your first deck in the Flashcard app.
+2. Run `/lookup word:schlüpfte` for a private preview. Optionally add `context` with a sentence containing the word (up to 1,000 characters) to help choose its meaning. The definition defaults to English. Use the `response-language` menu to choose a definition language, including **Language of the word**. Use the `translate-into` menu for one target language or choose **Multiple languages** to open a multi-select menu. Choose a deck from **Choose a deck to save**. A preview is available for 15 minutes or until your next lookup. Create your first deck in the Flashcard app.
 3. Run `/unlink` to disconnect your Discord account.
 
 The `discord-bot` Gradle module handles Discord interactions. The same Spring Boot process runs the bot and the API, and both use the same Gemini lookup and card storage. [Discord setup and deployment](AGENTS.md#discord-setup)
+
+After deploying an update to Discord command options, run `scripts/register_discord_commands.py` again to update the registered commands.
 
 ## Review schedule
 

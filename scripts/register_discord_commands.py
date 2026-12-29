@@ -34,6 +34,7 @@ COMMANDS = [
         "name": "lookup", "description": "Look up a word and save it to a Flashcard deck",
         "options": [
             string_option("word", "A word or short phrase", required=True, max_length=1024),
+            string_option("context", "A sentence showing how the word is used", required=False, max_length=1000),
             {
                 **string_option("response-language", "Language for the definition (default English)",
                                 required=False, max_length=13),

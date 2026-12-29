@@ -118,17 +118,19 @@ class DiscordFlowTest {
     @Test
     void previewsExactWordAndSavesTheStoredResultThroughTheOwnedDeckPath() throws Exception {
         String word = "schlüpfte";
+        String context = "Sie schlüpfte hinein.";
         LookupDTO generated = new LookupDTO("gelangte hindurch", "a different back", "", "Sie schlüpfte hinein.",
                 "1", "glitt", "verb", "", Map.of("fr", "se glissa"));
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
-        when(gemini.lookup(word, "de", List.of("fr"))).thenReturn(generated);
+        when(gemini.lookup(word, "de", List.of("fr"), context)).thenReturn(generated);
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
         when(data.getDecksByUserId(USER)).thenReturn(IntStream.rangeClosed(1, 26)
                 .mapToObj(id -> new Deck(id, USER, "Vocabulary %02d".formatted(id), null, 0)).toList());
 
         dispatch(command("lookup", "lookup", List.of(Map.of("name", "word", "value", word),
-                Map.of("name", "response-language", "value", "de"), Map.of("name", "translate-into", "value", "fr"))),
+                Map.of("name", "response-language", "value", "de"), Map.of("name", "translate-into", "value", "fr"),
+                Map.of("name", "context", "value", context))),
                 Instant.now())
                 .andExpect(status().isOk()).andExpect(jsonPath("$.type").value(5))
                 .andExpect(jsonPath("$.data.flags").value(64));
@@ -167,16 +169,18 @@ class DiscordFlowTest {
         assertThat(card.getTranslations()).containsExactlyEntriesOf(generated.Translations());
         assertThat(card.getStage()).isEqualTo(1);
         assertThat(card.getLastReviewed()).isCloseTo(Instant.now().getEpochSecond(), org.assertj.core.data.Offset.offset(5L));
-        verify(gemini, times(1)).lookup(word, "de", List.of("fr"));
+        verify(gemini, times(1)).lookup(word, "de", List.of("fr"), context);
     }
 
     @Test
     void multipleTranslationsArePickedTogetherBeforeCallingGemini() throws Exception {
-        when(repository.beginTranslationSelection(DISCORD_USER, "dog", "word_language"))
+        String context = "The dog ran home.";
+        when(repository.beginTranslationSelection(DISCORD_USER, "dog", "word_language", context))
                 .thenReturn(Optional.of(PREVIEW));
         dispatch(command("languages", "lookup", List.of(Map.of("name", "word", "value", "dog"),
                 Map.of("name", "response-language", "value", "word_language"),
-                Map.of("name", "translate-into", "value", "multiple"))), Instant.now()).andExpect(status().isOk());
+                Map.of("name", "translate-into", "value", "multiple"),
+                Map.of("name", "context", "value", context))), Instant.now()).andExpect(status().isOk());
         var menu = json.valueToTree(message("languages")).path("components").path(0).path("components").path(0);
         assertThat(menu.path("custom_id").asString()).isEqualTo("translations:" + PREVIEW);
         assertThat(menu.path("max_values").asInt()).isEqualTo(6);
@@ -185,9 +189,9 @@ class DiscordFlowTest {
 
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.takeTranslationSelection(DISCORD_USER, PREVIEW))
-                .thenReturn(Optional.of(new DiscordRepository.PendingLookup(reservation, "dog", "word_language")),
+                .thenReturn(Optional.of(new DiscordRepository.PendingLookup(reservation, "dog", "word_language", context)),
                         Optional.empty());
-        when(gemini.lookup("dog", "word_language", List.of("ru", "fr"))).thenReturn(
+        when(gemini.lookup("dog", "word_language", List.of("ru", "fr"), context)).thenReturn(
                 new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "",
                         Map.of("fr", "chien", "ru", "собака")));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
@@ -199,21 +203,30 @@ class DiscordFlowTest {
         dispatch(component("stale", "translations:" + PREVIEW, List.of("ru", "fr"), DISCORD_USER), Instant.now())
                 .andExpect(status().isOk());
         assertThat(message("stale").content()).contains("preview is unavailable");
-        verify(gemini, times(1)).lookup("dog", "word_language", List.of("ru", "fr"));
+        verify(gemini, times(1)).lookup("dog", "word_language", List.of("ru", "fr"), context);
     }
 
     @Test
     void lookupWithoutLanguageOptionsDefaultsToEnglish() throws Exception {
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
-        when(gemini.lookup("dog", "en", List.of())).thenReturn(
+        when(gemini.lookup("dog", "en", List.of(), null)).thenReturn(
                 new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "", Map.of()));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
 
         dispatch(command("default", "lookup", List.of(Map.of("name", "word", "value", "dog"))), Instant.now())
                 .andExpect(status().isOk());
         assertThat(message("default").content()).contains("a domesticated animal");
-        verify(gemini).lookup("dog", "en", List.of());
+        verify(gemini).lookup("dog", "en", List.of(), null);
+    }
+
+    @Test
+    void rejectsContextLongerThanDiscordOptionLimit() throws Exception {
+        dispatch(command("long-context", "lookup", List.of(Map.of("name", "word", "value", "dog"),
+                Map.of("name", "context", "value", "a".repeat(1001)))), Instant.now())
+                .andExpect(status().isOk());
+        assertThat(message("long-context").content()).contains("at most 1,000 characters");
+        verifyNoInteractions(gemini);
     }
 
     @Test

@@ -13,9 +13,9 @@ public interface DiscordFlashcards {
     Optional<String> beginLink(String discordUserId);
 
     Optional<Preview> lookup(String discordUserId, String word, String responseLanguage,
-                             List<String> translationLanguages) throws IOException;
+                             List<String> translationLanguages, String context) throws IOException;
 
-    Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage);
+    Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage, String context);
 
     Optional<Preview> lookupWithSelectedTranslations(String discordUserId, String previewId,
                                                      List<String> translationLanguages) throws IOException;

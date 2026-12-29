@@ -54,15 +54,15 @@ class DiscordFlashcardService implements DiscordFlashcards {
 
     @Override
     public Optional<Preview> lookup(String discordUserId, String word, String responseLanguage,
-                                    List<String> translationLanguages) throws IOException {
+                                    List<String> translationLanguages, String context) throws IOException {
         var pending = discord.beginDraft(discordUserId);
         if (pending.isEmpty()) return Optional.empty();
-        return Optional.of(completeLookup(discordUserId, pending.get(), word, responseLanguage, translationLanguages));
+        return Optional.of(completeLookup(discordUserId, pending.get(), word, responseLanguage, translationLanguages, context));
     }
 
     @Override
-    public Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage) {
-        return discord.beginTranslationSelection(discordUserId, word, responseLanguage);
+    public Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage, String context) {
+        return discord.beginTranslationSelection(discordUserId, word, responseLanguage, context);
     }
 
     @Override
@@ -72,12 +72,12 @@ class DiscordFlashcardService implements DiscordFlashcards {
         if (pending.isEmpty()) return Optional.empty();
         var lookup = pending.get();
         return Optional.of(completeLookup(discordUserId, lookup.reservation(), lookup.word(),
-                lookup.responseLanguage(), translationLanguages));
+                lookup.responseLanguage(), translationLanguages, lookup.context()));
     }
 
     private Preview completeLookup(String discordUserId, DraftReservation reservation, String word,
-                                   String responseLanguage, List<String> translationLanguages) throws IOException {
-        LookupDTO result = gemini.lookup(word, responseLanguage, translationLanguages);
+                                   String responseLanguage, List<String> translationLanguages, String context) throws IOException {
+        LookupDTO result = gemini.lookup(word, responseLanguage, translationLanguages, context);
         if (result.Front() == null || result.Front().isBlank()) {
             throw new IOException("Lookup did not produce a definition");
         }
