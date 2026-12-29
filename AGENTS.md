@@ -78,12 +78,19 @@ Terraform, Caddy and the shared Compose configuration live in the separate
 state, bootstrap and shared-configuration update procedure. The frontend
 repository owns its own deployment script and Compose configuration.
 
+Keep production IAM permissions and shared infrastructure reproducible in
+`flashcard-infra`. When a feature requires an infrastructure change, include
+the Terraform change in the same rollout. If a resource already exists in AWS,
+import it into the existing Terraform state and review the plan before closing
+the work. Keep runtime secrets in Parameter Store and document the settings
+needed to recreate the deployment.
+
 ## Discord setup
 
 Discord is optional and ships in the API image. To enable it:
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. Under **Installation**, enable **User Install**, select **Discord Provided Link**, and add the `applications.commands` scope to the User Install defaults. Use the application ID and public key from **General Information**.
-2. Provision the optional Discord DynamoDB table below and grant the API runtime identity access to it. Use a separate development table for testing. The bot checks expiry timestamps inside the `code` and `cardPreview` maps.
+2. Provision the optional Discord DynamoDB table below. On EC2, `aws_iam_role_policy.discord` in `flashcard-infra` grants the runtime identity access. Keep the Terraform `discord_table_name` input aligned with `DYNAMODB_DISCORD_TABLE`. Use a separate development table for testing. The bot checks expiry timestamps inside the `code` and `cardPreview` maps.
 3. Set these values in the private `.env` for Compose, the shell for `bootRun`, or the API's existing runtime Parameter Store value on EC2. The public HTTPS origin must serve the API and the browser sign-in page. A local deployment needs a public HTTPS tunnel for Discord to reach it.
 
    ```dotenv
