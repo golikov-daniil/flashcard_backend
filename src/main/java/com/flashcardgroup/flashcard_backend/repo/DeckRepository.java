@@ -9,6 +9,11 @@ import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.UUID;
+import java.security.SecureRandom;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
+import software.amazon.awssdk.services.dynamodb.model.ReturnValue;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -19,6 +24,7 @@ import static com.flashcardgroup.flashcard_backend.repo.DynamoValues.text;
 
 @Repository
 public class DeckRepository {
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final DynamoDbClient db;
     private final String table;
 
@@ -33,22 +39,67 @@ public class DeckRepository {
 
     public boolean ownedBy(int deckId, String userId) {
         var deck = db.getItem(request -> request.tableName(table).consistentRead(true)
-                .key(key(deckId)).projectionExpression("userId"));
-        return text(userId).equals(deck.item().get("userId"));
+                .key(key(deckId)).projectionExpression("userId, deleting"));
+        return text(userId).equals(deck.item().get("userId")) && !deck.item().containsKey("deleting");
     }
 
     TransactWriteItem checkOwner(int deckId, String userId) {
         return TransactWriteItem.builder().conditionCheck(check -> check.tableName(table).key(key(deckId))
-                .conditionExpression("userId = :owner")
+                .conditionExpression("userId = :owner AND attribute_not_exists(deleting)")
                 .expressionAttributeValues(Map.of(":owner", text(userId)))).build();
     }
 
     // DynamoDB allows only one action per item, so the increment also checks ownership.
     TransactWriteItem incrementCardCount(int deckId, String userId) {
         return TransactWriteItem.builder().update(update -> update.tableName(table).key(key(deckId))
-                .conditionExpression("userId = :owner AND attribute_exists(cardCount)")
+                .conditionExpression("userId = :owner AND attribute_exists(cardCount) AND attribute_not_exists(deleting)")
                 .updateExpression("ADD cardCount :one")
                 .expressionAttributeValues(Map.of(":owner", text(userId), ":one", number(1)))).build();
+    }
+
+    public Deck create(String userId, String name, String description) {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            int id = RANDOM.nextInt(Integer.MAX_VALUE) + 1;
+            var item = new HashMap<String, AttributeValue>();
+            item.put("deckId", text(Integer.toString(id)));
+            item.put("userId", text(userId));
+            item.put("name", text(name));
+            item.put("cardCount", number(0));
+            if (description != null) item.put("description", text(description));
+            try {
+                db.putItem(request -> request.tableName(table).item(item)
+                        .conditionExpression("attribute_not_exists(deckId)"));
+                return new Deck(id, userId, name, description, 0);
+            } catch (ConditionalCheckFailedException ignored) {
+                // A generated ID is already in use; try another.
+            }
+        }
+        throw new IllegalStateException("Could not allocate a deck ID");
+    }
+
+    public String beginDelete(int deckId, String userId) {
+        try {
+            var result = db.updateItem(request -> request.tableName(table).key(key(deckId))
+                    .conditionExpression("userId = :owner")
+                    .updateExpression("SET deleting = if_not_exists(deleting, :token)")
+                    .expressionAttributeValues(Map.of(":owner", text(userId), ":token", text(UUID.randomUUID().toString())))
+                    .returnValues(ReturnValue.ALL_NEW));
+            return result.attributes().get("deleting").s();
+        } catch (ConditionalCheckFailedException e) {
+            return null;
+        }
+    }
+
+    TransactWriteItem checkDeleting(int deckId, String userId, String token) {
+        return TransactWriteItem.builder().conditionCheck(check -> check.tableName(table).key(key(deckId))
+                .conditionExpression("userId = :owner AND deleting = :token")
+                .expressionAttributeValues(Map.of(":owner", text(userId), ":token", text(token)))).build();
+    }
+
+    public void finishDelete(int deckId, String userId, String token) {
+        db.deleteItem(request -> request.tableName(table).key(key(deckId))
+                .conditionExpression("userId = :owner AND deleting = :token")
+                .expressionAttributeValues(Map.of(":owner", text(userId), ":token", text(token))));
     }
 
     public List<Deck> findByUserId(String userId) {

@@ -16,11 +16,13 @@ public class DataService {
     private final UserRepository users;
     private final DeckRepository decks;
     private final FlashcardRepository cards;
+    private final ImageStorageService images;
 
-    public DataService(UserRepository users, DeckRepository decks, FlashcardRepository cards) {
+    public DataService(UserRepository users, DeckRepository decks, FlashcardRepository cards, ImageStorageService images) {
         this.users = users;
         this.decks = decks;
         this.cards = cards;
+        this.images = images;
     }
 
     public UserRepository.Registration register(String username, String email, String passwordHash) {
@@ -33,6 +35,18 @@ public class DataService {
 
     public List<Deck> getDecksByUserId(String userId) {
         return decks.findByUserId(userId);
+    }
+
+    public Deck createDeck(String userId, String name, String description) {
+        return decks.create(userId, name, description);
+    }
+
+    public boolean deleteDeck(int deckId, String userId) {
+        String token = decks.beginDelete(deckId, userId);
+        if (token == null) return false;
+        cards.deleteForDeck(deckId, userId, token, images::deleteImage);
+        decks.finishDelete(deckId, userId, token);
+        return true;
     }
 
     public boolean ownsDeck(int deckId, String userId) {

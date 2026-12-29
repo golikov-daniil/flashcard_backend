@@ -61,7 +61,7 @@ Run `docker compose up` again after changing keys so Compose recreates the conta
 
 To run on the host, set the application settings and AWS credentials in your shell or IDE and run `./gradlew bootRun`. You can also select a local AWS profile with `AWS_PROFILE`. The default host port is `8080` (override with `PORT`). Compose reads `.env` automatically, while Gradle uses the shell environment.
 
-Image requests require the bucket name, region and S3 read/write access. Word lookups require a working Gemini model and API key. The `unused` placeholders allow startup while those services are unconfigured.
+Image requests require the bucket name, region and S3 read/write access. Deck deletion also requires `s3:DeleteObject` on the image objects. Word lookups require a working Gemini model and API key. The `unused` placeholders allow startup while those services are unconfigured.
 
 ## Deployment
 
@@ -99,8 +99,8 @@ Grant the runtime identity these DynamoDB actions on the corresponding resources
 | --- | --- |
 | Users table | `GetItem`, `PutItem` |
 | User identifiers table | `PutItem` |
-| Decks table | `GetItem`, `Scan`, `ConditionCheckItem`, `UpdateItem` |
-| Cards table | `Query`, `GetItem`, `PutItem`, `UpdateItem` |
+| Decks table | `GetItem`, `Scan`, `PutItem`, `DeleteItem`, `ConditionCheckItem`, `UpdateItem` |
+| Cards table | `Query`, `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` |
 
 ## API examples and details
 
@@ -120,6 +120,8 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | --- | --- |
 | `GET /get-username` | Get the signed-in user's ID and username. |
 | `GET /user-decks` | List the user's decks with the stored `CardCount` for each deck. |
+| `POST /decks` | Create a deck using JSON `Name` and optional `Description`. |
+| `DELETE /decks/{deckId}` | Delete an owned deck, its cards and their referenced S3 images; retry if interrupted. |
 | `GET /lookup/{word}` | Generate suggested card fields without saving them. Optional query parameters: `responseLanguage` (default `en`) and `translationLanguages` (language codes). |
 | `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Translations` (JSON text) and `image` (file). |
 | `GET /all-cards/{deckId}` | List every card in a deck. |
@@ -129,11 +131,7 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 
 **User IDs** — Treat `userId` from `/get-username` and `UserID` from `/user-decks` as strings, even for imported users with IDs like `"1"`. The JWT subject is the user ID used for deck ownership. `/get-username` reads the ID and username from the verified token.
 
-**First deck** — After registration, copy `userId` from `/get-username`. In the DynamoDB console create an item in `flashcard-decks` with an unused positive integer deck ID and that owner ID, both stored as strings. For example, in the console's plain JSON view use the following shape and substitute your IDs.
-
-```json
-{"deckId":"104","userId":"33a3fe52-5397-4d31-985e-bf09d1d099fc","name":"Vocabulary","description":"Words to review","cardCount":0}
-```
+**First deck** — Create a deck with `POST /decks` and a JSON body such as `{"Name":"Vocabulary","Description":"Words to review"}`.
 
 Use the `DeckID` from `/user-decks` when adding cards. Each deck can have only one card with a given exact `Back`. Case, accents and whitespace are significant. For example, `schon` and `schön` can coexist. A card back must be nonblank and fit in 1,024 UTF-8 bytes.
 

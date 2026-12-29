@@ -137,6 +137,23 @@ public class FlashcardController {
                 .map(DeckDTO::fromEntity).toList();
     }
 
+    public record CreateDeckRequest(String Name, String Description) {}
+
+    @PostMapping("/decks")
+    public ResponseEntity<?> createDeck(@RequestBody CreateDeckRequest request, Authentication auth) {
+        if (request.Name() == null || request.Name().isBlank()) {
+            return ResponseEntity.badRequest().body("Name is required.");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(DeckDTO.fromEntity(
+                dataService.createDeck(auth.getName(), request.Name().trim(), request.Description())));
+    }
+
+    @DeleteMapping("/decks/{deckId}")
+    public ResponseEntity<?> deleteDeck(@PathVariable int deckId, Authentication auth) {
+        return dataService.deleteDeck(deckId, auth.getName())
+                ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
+    }
+
     @GetMapping("/get-username")
     public Map<String, String> getUsername(@AuthenticationPrincipal SignedInUser user) {
         return Map.of("userId", user.userId(), "username", user.username());

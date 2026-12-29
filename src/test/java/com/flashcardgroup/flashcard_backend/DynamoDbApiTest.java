@@ -16,6 +16,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.*;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
@@ -42,6 +45,9 @@ class DynamoDbApiTest {
     // Use the SDK's actual request builders and paginators, stubbing only the network calls.
     @MockitoBean(answers = Answers.CALLS_REAL_METHODS)
     DynamoDbClient db;
+
+    @MockitoBean
+    S3Client s3;
 
     private static final String OWNER = "a5371a57-c7d0-435a-920b-3db1c7704541";
 
@@ -108,6 +114,86 @@ class DynamoDbApiTest {
         mvc.perform(get("/get-username").header("Authorization", token(" ")))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(db);
+    }
+
+    @Test
+    void deckEndpointsRequireAuthenticationAndValidateName() throws Exception {
+        mvc.perform(post("/decks").contentType(APPLICATION_JSON).content("{\"Name\":\"Words\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete("/decks/9")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/decks").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"Name\":\"   \"}")).andExpect(status().isBadRequest());
+        verifyNoInteractions(db);
+    }
+
+    @Test
+    void createDeckUsesOwnerAndConditionalInsert() throws Exception {
+        doReturn(PutItemResponse.builder().build()).when(db).putItem(any(PutItemRequest.class));
+        mvc.perform(post("/decks").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"Name\":\" Words \" ,\"Description\":\"German\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.Name").value("Words"))
+                .andExpect(jsonPath("$.UserID").value(OWNER)).andExpect(jsonPath("$.CardCount").value(0));
+        var put = ArgumentCaptor.forClass(PutItemRequest.class);
+        verify(db).putItem(put.capture());
+        assertThat(put.getValue().conditionExpression()).isEqualTo("attribute_not_exists(deckId)");
+        assertThat(put.getValue().item()).containsEntry("userId", fromS(OWNER))
+                .containsEntry("cardCount", fromN("0"));
+    }
+
+    @Test
+    void deleteLocksOwnedDeckAndDeletesCardsBeforeDeck() throws Exception {
+        doReturn(UpdateItemResponse.builder().attributes(Map.of("deleting", fromS("lock"))).build())
+                .when(db).updateItem(any(UpdateItemRequest.class));
+        doReturn(QueryResponse.builder().items(Map.of("deckId", fromN("9"), "back", fromS("apple"), "imageNo", fromS("flashcards/9/image.png")),
+                Map.of("deckId", fromN("9"), "back", fromS("banana"), "imageNo", fromNul(true))).build())
+                .when(db).query(any(QueryRequest.class));
+        doReturn(TransactWriteItemsResponse.builder().build()).when(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        doReturn(DeleteItemResponse.builder().build()).when(db).deleteItem(any(DeleteItemRequest.class));
+        mvc.perform(delete("/decks/9").header("Authorization", token(OWNER))).andExpect(status().isNoContent());
+        var order = inOrder(db, s3);
+        order.verify(db).updateItem(argThat((UpdateItemRequest u) -> u.conditionExpression().equals("userId = :owner")
+                && u.expressionAttributeValues().get(":owner").equals(fromS(OWNER))));
+        order.verify(db).query(argThat((QueryRequest q) -> q.projectionExpression().equals("deckId, #back, imageNo")
+                && q.expressionAttributeNames().get("#back").equals("back")));
+        order.verify(s3).deleteObject(argThat((DeleteObjectRequest d) -> d.bucket().equals("test-bucket")
+                && d.key().equals("flashcards/9/image.png")));
+        order.verify(db).transactWriteItems(argThat((TransactWriteItemsRequest t) ->
+                t.transactItems().getFirst().conditionCheck().expressionAttributeValues().get(":token").equals(fromS("lock"))
+                && t.transactItems().getLast().delete().key().equals(Map.of("deckId", fromN("9"), "back", fromS("apple")))));
+        order.verify(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verify(s3, times(1)).deleteObject(any(DeleteObjectRequest.class));
+        order.verify(db).deleteItem(argThat((DeleteItemRequest d) -> d.conditionExpression().contains("deleting = :token")));
+    }
+
+    @Test
+    void deleteAnotherOwnersDeckDoesNotTouchCards() throws Exception {
+        doThrow(ConditionalCheckFailedException.builder().build()).when(db).updateItem(any(UpdateItemRequest.class));
+        mvc.perform(delete("/decks/9").header("Authorization", token(OWNER))).andExpect(status().isNotFound());
+        verify(db, never()).query(any(QueryRequest.class));
+        verify(db, never()).deleteItem(any(DeleteItemRequest.class));
+        verifyNoInteractions(s3);
+    }
+
+    @Test
+    void failedImageDeleteLeavesCardAndDeckForRetry() throws Exception {
+        doReturn(UpdateItemResponse.builder().attributes(Map.of("deleting", fromS("lock"))).build())
+                .when(db).updateItem(any(UpdateItemRequest.class));
+        doReturn(QueryResponse.builder().items(Map.of("deckId", fromN("9"), "back", fromS("apple"),
+                "imageNo", fromS("flashcards/9/image.png"))).build()).when(db).query(any(QueryRequest.class));
+        doThrow(S3Exception.builder().statusCode(503).message("unavailable").build())
+                .doReturn(null).when(s3).deleteObject(any(DeleteObjectRequest.class));
+        doReturn(TransactWriteItemsResponse.builder().build()).when(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        doReturn(DeleteItemResponse.builder().build()).when(db).deleteItem(any(DeleteItemRequest.class));
+
+        mvc.perform(delete("/decks/9").header("Authorization", token(OWNER)))
+                .andExpect(status().isInternalServerError());
+        verify(db, never()).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verify(db, never()).deleteItem(any(DeleteItemRequest.class));
+
+        mvc.perform(delete("/decks/9").header("Authorization", token(OWNER))).andExpect(status().isNoContent());
+        verify(s3, times(2)).deleteObject(any(DeleteObjectRequest.class));
+        verify(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verify(db).deleteItem(any(DeleteItemRequest.class));
     }
 
     private static final String REGISTRATION = """
@@ -279,7 +365,7 @@ class DynamoDbApiTest {
         var increment = actions.getFirst().update();
         assertThat(increment.tableName()).isEqualTo("test-decks");
         assertThat(increment.key()).isEqualTo(Map.of("deckId", fromS("9")));
-        assertThat(increment.conditionExpression()).isEqualTo("userId = :owner AND attribute_exists(cardCount)");
+        assertThat(increment.conditionExpression()).isEqualTo("userId = :owner AND attribute_exists(cardCount) AND attribute_not_exists(deleting)");
         assertThat(increment.updateExpression()).isEqualTo("ADD cardCount :one");
         assertThat(increment.expressionAttributeValues()).containsEntry(":owner", fromS(OWNER))
                 .containsEntry(":one", fromN("1"));

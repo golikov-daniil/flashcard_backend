@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static com.flashcardgroup.flashcard_backend.repo.DynamoValues.*;
 
@@ -45,6 +46,22 @@ public class FlashcardRepository {
     public List<Flashcard> findByDeckId(int deckId) {
         return db.queryPaginator(byDeck(deckId).build()).items().stream()
                 .map(FlashcardItem::read).toList();
+    }
+
+    public void deleteForDeck(int deckId, String userId, String token, Consumer<String> deleteImage) {
+        // Each delete checks the lock in the same transaction. A retry can resume safely.
+        var request = byDeck(deckId).projectionExpression("deckId, #back, imageNo")
+                .expressionAttributeNames(Map.of("#back", "back")).build();
+        for (var item : db.queryPaginator(request).items()) {
+            var image = item.get("imageNo");
+            if (image != null && image.s() != null && !image.s().isBlank()) {
+                // Keep the card until its image has been deleted so a failed request can be retried.
+                deleteImage.accept(image.s());
+            }
+            var delete = TransactWriteItem.builder().delete(d -> d.tableName(table)
+                    .key(key(deckId, item.get("back").s()))).build();
+            db.transactWriteItems(write -> write.transactItems(decks.checkDeleting(deckId, userId, token), delete));
+        }
     }
 
     public boolean insert(Flashcard card, String userId) {

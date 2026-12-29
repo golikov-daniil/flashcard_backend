@@ -13,4 +13,6 @@ public interface ImageStorageService {
     record ImageData(byte[] bytes, String contentType, long contentLength) {}
 
     ImageData getImage(String key);
+
+    void deleteImage(String key);
 }

@@ -21,6 +21,8 @@ Routes are relative to the server root. Registration and login accept JSON; auth
 | `POST /login` | Sign in with a username and password. |
 | `GET /get-username` | Get the signed-in user’s ID and username. |
 | `GET /user-decks` | List the signed-in user’s decks. |
+| `POST /decks` | Create a deck with JSON `Name` and optional `Description`. |
+| `DELETE /decks/{deckId}` | Delete an owned deck and all its cards. |
 | `GET /lookup/{word}` | Suggest card fields for a word. |
 | `POST /flashcards` | Create a card using multipart form data. |
 | `GET /all-cards/{deckId}` | List a deck’s cards. |
@@ -28,6 +30,8 @@ Routes are relative to the server root. Registration and login accept JSON; auth
 | `POST /update-card` | Record whether a card was remembered. |
 | `GET /images/{*imageId}` | Retrieve a stored card image. |
 | `GET /ping` | Check whether the API is responding. |
+
+Deleting a deck removes its cards and the S3 objects referenced by them. If deletion fails, retry it to finish removing the remaining cards and images. S3 versioning, if enabled, retains older object versions.
 
 Card creation accepts `Translations` as JSON text and returns translations as a map. A review requires `DeckID`, `Back` and `Remembered`. User IDs are strings; a card is identified by its numeric deck ID and exact, case-sensitive back text.
 
