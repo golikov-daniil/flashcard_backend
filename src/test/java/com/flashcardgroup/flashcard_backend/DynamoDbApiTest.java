@@ -196,6 +196,105 @@ class DynamoDbApiTest {
         verify(db).deleteItem(any(DeleteItemRequest.class));
     }
 
+    @Test
+    void cardDeletionRequiresAuthenticationAndValidKey() throws Exception {
+        mvc.perform(delete("/flashcards").contentType(APPLICATION_JSON)
+                .content("{\"DeckID\":9,\"Back\":\"word\"}")).andExpect(status().isUnauthorized());
+        mvc.perform(delete("/flashcards").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"DeckID\":9,\"Back\":\"   \"}")).andExpect(status().isBadRequest());
+        mvc.perform(delete("/flashcards").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"Back\":\"word\"}")).andExpect(status().isBadRequest());
+        verifyNoInteractions(db, s3);
+    }
+
+    @Test
+    void cardDeletionChecksOwnershipAndMissingCards() throws Exception {
+        doReturn(deck()).when(db).getItem(any(GetItemRequest.class));
+        mvc.perform(delete("/flashcards").header("Authorization", token("different-owner"))
+                .contentType(APPLICATION_JSON).content("{\"DeckID\":9,\"Back\":\"word\"}"))
+                .andExpect(status().isNotFound());
+        verify(db, times(1)).getItem(any(GetItemRequest.class));
+        verify(db, never()).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verifyNoInteractions(s3);
+
+        reset(db);
+        doReturn(deck(), GetItemResponse.builder().build()).when(db).getItem(any(GetItemRequest.class));
+        mvc.perform(delete("/flashcards").header("Authorization", token(OWNER))
+                .contentType(APPLICATION_JSON).content("{\"DeckID\":9,\"Back\":\"word\"}"))
+                .andExpect(status().isNotFound());
+        verify(db, never()).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verifyNoInteractions(s3);
+    }
+
+    @Test
+    void cardDeletionLocksExactKeyDeletesImageAndDecrementsCountAtomically() throws Exception {
+        var item = Map.of("deckId", fromN("9"), "back", fromS(" Schön "),
+                "deleting", fromS("existing-lock"), "imageNo", fromS("flashcards/9/image.png"));
+        doReturn(deck(), GetItemResponse.builder().item(item).build(), GetItemResponse.builder().item(item).build())
+                .when(db).getItem(any(GetItemRequest.class));
+        doReturn(TransactWriteItemsResponse.builder().build()).when(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        mvc.perform(delete("/flashcards").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"DeckID\":9,\"Back\":\" Schön \"}"))
+                .andExpect(status().isNoContent());
+        var writes = ArgumentCaptor.forClass(TransactWriteItemsRequest.class);
+        verify(db, times(2)).transactWriteItems(writes.capture());
+        var lock = writes.getAllValues().getFirst().transactItems();
+        assertThat(lock.getFirst().conditionCheck().expressionAttributeValues()).containsEntry(":owner", fromS(OWNER));
+        assertThat(lock.getLast().update().key()).containsEntry("back", fromS(" Schön "));
+        assertThat(lock.getLast().update().expressionAttributeValues()).containsEntry(":token", fromS("existing-lock"));
+        var finish = writes.getAllValues().getLast().transactItems();
+        assertThat(finish.getFirst().update().conditionExpression()).contains("cardCount > :zero", "attribute_not_exists(deleting)");
+        assertThat(finish.getFirst().update().expressionAttributeValues()).containsEntry(":minusOne", fromN("-1"));
+        assertThat(finish.getLast().delete().key()).isEqualTo(Map.of("deckId", fromN("9"), "back", fromS(" Schön ")));
+        assertThat(finish.getLast().delete().expressionAttributeValues()).containsEntry(":token", fromS("existing-lock"));
+        var order = inOrder(db, s3);
+        order.verify(db).transactWriteItems(argThat((TransactWriteItemsRequest t) -> t.transactItems().getFirst().conditionCheck() != null));
+        order.verify(s3).deleteObject(argThat((DeleteObjectRequest d) -> d.key().equals("flashcards/9/image.png")));
+        order.verify(db).transactWriteItems(argThat((TransactWriteItemsRequest t) -> t.transactItems().getFirst().update() != null));
+    }
+
+    @Test
+    void cardDeletionFailureKeepsCardAndCounterForRetry() throws Exception {
+        var item = Map.of("deckId", fromN("9"), "back", fromS("apple"),
+                "deleting", fromS("lock"), "imageNo", fromS("flashcards/9/image.png"));
+        var locked = GetItemResponse.builder().item(item).build();
+        doReturn(deck(), locked, locked, deck(), locked, locked).when(db).getItem(any(GetItemRequest.class));
+        doReturn(TransactWriteItemsResponse.builder().build()).when(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        doThrow(S3Exception.builder().statusCode(503).message("unavailable").build())
+                .doReturn(null).when(s3).deleteObject(any(DeleteObjectRequest.class));
+        var request = delete("/flashcards").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"DeckID\":9,\"Back\":\"apple\"}");
+        mvc.perform(request).andExpect(status().isInternalServerError());
+        verify(db, times(1)).transactWriteItems(any(TransactWriteItemsRequest.class));
+        mvc.perform(request).andExpect(status().isNoContent());
+        verify(db, times(3)).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verify(s3, times(2)).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    @Test
+    void cardWithoutImageIsDeletedWithoutCallingS3() throws Exception {
+        var item = Map.of("deckId", fromN("9"), "back", fromS("apple"), "deleting", fromS("lock"), "imageNo", fromNul(true));
+        doReturn(deck(), GetItemResponse.builder().item(item).build(), GetItemResponse.builder().item(item).build())
+                .when(db).getItem(any(GetItemRequest.class));
+        doReturn(TransactWriteItemsResponse.builder().build()).when(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        mvc.perform(delete("/flashcards").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"DeckID\":9,\"Back\":\"apple\"}")).andExpect(status().isNoContent());
+        verifyNoInteractions(s3);
+        verify(db, times(2)).transactWriteItems(any(TransactWriteItemsRequest.class));
+    }
+
+    @Test
+    void cardDeletionReportsConflictWhenLockFails() throws Exception {
+        doReturn(deck(), GetItemResponse.builder().item(card("apple")).build())
+                .when(db).getItem(any(GetItemRequest.class));
+        doThrow(cardConflict()).when(db).transactWriteItems(any(TransactWriteItemsRequest.class));
+        mvc.perform(delete("/flashcards").header("Authorization", token(OWNER)).contentType(APPLICATION_JSON)
+                .content("{\"DeckID\":9,\"Back\":\"apple\"}"))
+                .andExpect(status().isConflict());
+        verify(db, times(1)).transactWriteItems(any(TransactWriteItemsRequest.class));
+        verifyNoInteractions(s3);
+    }
+
     private static final String REGISTRATION = """
             {"username":"Réader","email":"READER@example.org","password":"bookworm"}
             """;
@@ -410,7 +509,7 @@ class DynamoDbApiTest {
         verify(db).getItem(argThat((GetItemRequest get) -> get.tableName().equals("test-cards")
                 && get.consistentRead() && get.key().equals(key)));
         assertThat(update.key()).isEqualTo(key);
-        assertThat(update.conditionExpression()).isEqualTo("#stage = :old AND lastReviewed = :previous");
+        assertThat(update.conditionExpression()).isEqualTo("#stage = :old AND lastReviewed = :previous AND attribute_not_exists(deleting)");
         assertThat(update.expressionAttributeValues()).containsEntry(":old", fromN("4"))
                 .containsEntry(":next", fromN("5")).containsEntry(":previous", fromN("1234567890"));
         verify(db, never()).query(any(QueryRequest.class));

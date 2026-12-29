@@ -25,11 +25,14 @@ Routes are relative to the server root. Registration and login accept JSON; auth
 | `DELETE /decks/{deckId}` | Delete an owned deck and all its cards. |
 | `GET /lookup/{word}` | Suggest card fields for a word. |
 | `POST /flashcards` | Create a card using multipart form data. |
+| `DELETE /flashcards` | Delete an owned card using JSON `DeckID` and exact `Back`. |
 | `GET /all-cards/{deckId}` | List a deck’s cards. |
 | `GET /reviewable-cards/{deckId}` | List cards due for review. |
 | `POST /update-card` | Record whether a card was remembered. |
 | `GET /images/{*imageId}` | Retrieve a stored card image. |
 | `GET /ping` | Check whether the API is responding. |
+
+Deleting a card removes its record and referenced S3 image and decrements its deck’s count. If deletion fails, retry it; the card cannot be reviewed while deletion is pending. A concurrent change returns HTTP 409.
 
 Deleting a deck removes its cards and the S3 objects referenced by them. If deletion fails, retry it to finish removing the remaining cards and images. S3 versioning, if enabled, retains older object versions.
 

@@ -94,6 +94,23 @@ public class FlashcardController {
         return ResponseEntity.status(HttpStatus.CREATED).body("Flashcard added successfully.");
     }
 
+    public record DeleteCardRequest(Integer DeckID, String Back) {}
+
+    @DeleteMapping("/flashcards")
+    public ResponseEntity<?> deleteCard(@RequestBody DeleteCardRequest request, Authentication auth) {
+        if (request.DeckID() == null || request.Back() == null || request.Back().isBlank()) {
+            return ResponseEntity.badRequest().body("DeckID and Back are required.");
+        }
+        if (request.Back().getBytes(StandardCharsets.UTF_8).length > MAX_BACK_BYTES) {
+            return ResponseEntity.badRequest().body(BACK_TOO_LONG);
+        }
+        return switch (dataService.deleteCard(request.DeckID(), request.Back(), auth.getName())) {
+            case DELETED -> ResponseEntity.noContent().build();
+            case NOT_FOUND -> ResponseEntity.notFound().build();
+            case CONFLICT -> ResponseEntity.status(HttpStatus.CONFLICT).body("Card changed. Refresh and retry.");
+        };
+    }
+
     @GetMapping("/reviewable-cards/{deckId}")
     public List<FlashcardDTO> getReviewableCards(@PathVariable Integer deckId, Authentication auth) {
         return dataService.getReviewableCards(deckId, auth.getName()).stream()

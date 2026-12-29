@@ -53,6 +53,11 @@ public class DataService {
         return decks.ownedBy(deckId, userId);
     }
 
+    public FlashcardRepository.DeleteResult deleteCard(int deckId, String back, String userId) {
+        if (!ownsDeck(deckId, userId)) return FlashcardRepository.DeleteResult.NOT_FOUND;
+        return cards.deleteCard(deckId, back, userId, images::deleteImage);
+    }
+
     public boolean addFlashcard(Flashcard card, String userId) {
         return cards.insert(card, userId);
     }

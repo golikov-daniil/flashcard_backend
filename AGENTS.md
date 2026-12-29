@@ -85,13 +85,13 @@ Use existing tables or provision these resources before starting the app. The AP
 | `flashcard-users` | `DYNAMODB_USERS_TABLE` | `username` (String) | — | `userId`, `email`, `passwordHash` |
 | `flashcard-user-identifiers` | `DYNAMODB_USER_IDENTIFIERS_TABLE` | `value` (String, exact email) | `type` (String, always `EMAIL`) | `userId` (String) |
 | `flashcard-decks` | `DYNAMODB_DECKS_TABLE` | `deckId` (String) | — | `userId` (String), `name`, `cardCount` (Number), optional `description` |
-| `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional card fields |
+| `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional card fields and transient `deleting` token |
 
 Registration generates a UUID and writes the user and email claim in one conditional transaction. A duplicate username or email returns HTTP 409 and leaves both items unchanged. Login reads the user directly by username. Username and email matching is case- and accent-sensitive. Enter your exact username at login.
 
-Listing decks uses a paginated scan of the decks table filtered by owner. Every deck requires a numeric `cardCount`. Set it to `0` when creating an empty deck. Creating a card increments this counter and checks ownership in the same transaction as the conditional card insert. Duplicate cards and reviews leave the count unchanged.
+Listing decks uses a paginated scan of the decks table filtered by owner. Every deck requires a numeric `cardCount`. Set it to `0` when creating an empty deck. Creating a card increments this counter and checks ownership in the same transaction as the conditional card insert. Deleting a card decrements the counter in the same transaction as its conditional removal; duplicate cards and reviews leave the count unchanged.
 
-Cards are returned in DynamoDB sort key order by `back`. Card writes check deck ownership in the same transaction as the write. No secondary index is required.
+Cards are returned in DynamoDB sort key order by `back`. Card writes check deck ownership in the same transaction as the write. A card being deleted cannot be reviewed; if image removal fails, retry deletion to finish cleanup. No secondary index is required.
 
 Grant the runtime identity these DynamoDB actions on the corresponding resources.
 
@@ -124,6 +124,7 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | `DELETE /decks/{deckId}` | Delete an owned deck, its cards and their referenced S3 images; retry if interrupted. |
 | `GET /lookup/{word}` | Generate suggested card fields without saving them. Optional query parameters: `responseLanguage` (default `en`) and `translationLanguages` (language codes). |
 | `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Translations` (JSON text) and `image` (file). |
+| `DELETE /flashcards` | Delete an owned card and its referenced image using JSON `DeckID` and exact `Back`; retry if interrupted. |
 | `GET /all-cards/{deckId}` | List every card in a deck. |
 | `GET /reviewable-cards/{deckId}` | List only the cards due for review. |
 | `POST /update-card` | Record a review with `{"DeckID":101,"Back":"schlüpfte","Remembered":true}`. |

@@ -57,6 +57,14 @@ public class DeckRepository {
                 .expressionAttributeValues(Map.of(":owner", text(userId), ":one", number(1)))).build();
     }
 
+    TransactWriteItem decrementCardCount(int deckId, String userId) {
+        return TransactWriteItem.builder().update(update -> update.tableName(table).key(key(deckId))
+                .conditionExpression("userId = :owner AND cardCount > :zero AND attribute_not_exists(deleting)")
+                .updateExpression("ADD cardCount :minusOne")
+                .expressionAttributeValues(Map.of(":owner", text(userId), ":zero", number(0),
+                        ":minusOne", number(-1)))).build();
+    }
+
     public Deck create(String userId, String name, String description) {
         for (int attempt = 0; attempt < 20; attempt++) {
             int id = RANDOM.nextInt(Integer.MAX_VALUE) + 1;

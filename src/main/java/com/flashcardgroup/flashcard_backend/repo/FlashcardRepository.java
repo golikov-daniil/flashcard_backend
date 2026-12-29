@@ -64,6 +64,45 @@ public class FlashcardRepository {
         }
     }
 
+    public enum DeleteResult { DELETED, NOT_FOUND, CONFLICT }
+
+    public DeleteResult deleteCard(int deckId, String back, String userId, Consumer<String> deleteImage) {
+        var cardKey = key(deckId, back);
+        var current = db.getItem(request -> request.tableName(table).consistentRead(true).key(cardKey));
+        if (!current.hasItem()) return DeleteResult.NOT_FOUND;
+
+        var marker = current.item().get("deleting");
+        String token = marker != null && marker.s() != null ? marker.s() : UUID.randomUUID().toString();
+        var lock = TransactWriteItem.builder().update(update -> update.tableName(table).key(cardKey)
+                .updateExpression("SET deleting = :token")
+                .conditionExpression("attribute_exists(#back) AND (attribute_not_exists(deleting) OR deleting = :token)")
+                .expressionAttributeNames(Map.of("#back", "back"))
+                .expressionAttributeValues(Map.of(":token", text(token)))).build();
+        try {
+            db.transactWriteItems(request -> request.transactItems(decks.checkOwner(deckId, userId), lock));
+        } catch (TransactionCanceledException e) {
+            if (failedCondition(e, 0) || failedCondition(e, 1)) return DeleteResult.CONFLICT;
+            throw e;
+        }
+
+        // Read after locking so a retried deletion retains the image key until cleanup succeeds.
+        var locked = db.getItem(request -> request.tableName(table).consistentRead(true).key(cardKey));
+        if (!locked.hasItem() || !text(token).equals(locked.item().get("deleting"))) return DeleteResult.CONFLICT;
+        var image = locked.item().get("imageNo");
+        if (image != null && image.s() != null && !image.s().isBlank()) deleteImage.accept(image.s());
+
+        var delete = TransactWriteItem.builder().delete(request -> request.tableName(table).key(cardKey)
+                .conditionExpression("deleting = :token")
+                .expressionAttributeValues(Map.of(":token", text(token)))).build();
+        try {
+            db.transactWriteItems(request -> request.transactItems(decks.decrementCardCount(deckId, userId), delete));
+            return DeleteResult.DELETED;
+        } catch (TransactionCanceledException e) {
+            if (failedCondition(e, 0) || failedCondition(e, 1)) return DeleteResult.CONFLICT;
+            throw e;
+        }
+    }
+
     public boolean insert(Flashcard card, String userId) {
         var put = TransactWriteItem.builder().put(request -> request.tableName(table)
                 .conditionExpression("attribute_not_exists(deckId)").item(FlashcardItem.write(card))).build();
@@ -74,7 +113,7 @@ public class FlashcardRepository {
         var update = TransactWriteItem.builder().update(request -> request.tableName(table)
                 .key(key(card.getDeckId(), card.getBack()))
                 .updateExpression("SET #stage = :next, lastReviewed = :now")
-                .conditionExpression("#stage = :old AND lastReviewed = :previous")
+                .conditionExpression("#stage = :old AND lastReviewed = :previous AND attribute_not_exists(deleting)")
                 .expressionAttributeNames(Map.of("#stage", "stage"))
                 .expressionAttributeValues(Map.of(":old", number(card.getStage()), ":previous", number(card.getLastReviewed()),
                         ":next", number(nextStage), ":now", number(reviewedAt)))).build();
