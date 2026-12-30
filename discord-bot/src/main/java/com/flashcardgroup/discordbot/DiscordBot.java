@@ -176,6 +176,9 @@ public final class DiscordBot {
             content.append(" · ").append(excerpt(preview.partOfSpeech(), 80));
         }
         content.append("\n").append(excerpt(preview.definition(), 900));
+        if (preview.etymology() != null && !preview.etymology().isBlank()) {
+            content.append("\n\n**Etymology**\n").append(excerpt(preview.etymology(), 350));
+        }
         if (preview.translations() != null) {
             String translations = preview.translations().entrySet().stream()
                     .filter(entry -> entry.getValue() != null && !entry.getValue().isBlank())

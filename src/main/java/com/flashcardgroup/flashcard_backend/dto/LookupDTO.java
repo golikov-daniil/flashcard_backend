@@ -13,6 +13,7 @@ public record LookupDTO(
         @JsonProperty("Synonyms") String Synonyms,
         @JsonProperty("PartOfSpeech") String PartOfSpeech,
         @JsonProperty("Classifiers") String Classifiers,
-        @JsonProperty("Translations") Map<String, String> Translations
+        @JsonProperty("Translations") Map<String, String> Translations,
+        @JsonProperty("Etymology") String Etymology
 ) {
 }

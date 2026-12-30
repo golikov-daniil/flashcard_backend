@@ -8,6 +8,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class GeminiServiceTest {
     @Test
+    void requestsAndParsesEtymologyForBothPromptVariants() throws Exception {
+        var service = new GeminiService("unused", "unused");
+        for (List<String> targets : List.of(List.<String>of(), List.of("fr"))) {
+            assertThat(GeminiService.buildLookupPrompt("bank", "en", targets))
+                    .contains("\"Etymology\"", "empty string if uncertain");
+        }
+        assertThat(service.parseGeminiResponse("bank", "{\"Front\":\"edge\",\"Etymology\":\"Old Norse banki\"}").Etymology())
+                .isEqualTo("Old Norse banki");
+        assertThat(service.parseGeminiResponse("bank", "{\"Front\":\"edge\"}").Etymology()).isEmpty();
+        assertThat(service.parseGeminiResponse("bank", "{\"Front\":\"edge\",\"Etymology\":null}").Etymology()).isEmpty();
+    }
+    @Test
     void wordLanguageAsksForTheLanguageOfTheLookupWord() {
         assertThat(GeminiService.buildLookupPrompt("schlüpfte", "word_language", List.of()))
                 .contains("RESPONSE_LANGUAGE: the language of WORD");

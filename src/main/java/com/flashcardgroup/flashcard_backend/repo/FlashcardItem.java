@@ -24,6 +24,7 @@ final class FlashcardItem {
         card.setSynonyms(optionalText(item, "synonyms"));
         card.setPartOfSpeech(optionalText(item, "partOfSpeech"));
         card.setClassifiers(optionalText(item, "classifiers"));
+        card.setEtymology(optionalText(item, "etymology"));
         card.setImageNo(optionalText(item, "imageNo"));
         if (item.containsKey("translations")) {
             item.get("translations").m().forEach((lang, value) -> card.getTranslations().put(lang, value.s()));
@@ -44,6 +45,9 @@ final class FlashcardItem {
         item.put("synonyms", text(card.getSynonyms()));
         item.put("partOfSpeech", text(card.getPartOfSpeech()));
         item.put("classifiers", text(card.getClassifiers()));
+        if (card.getEtymology() != null && !card.getEtymology().isBlank()) {
+            item.put("etymology", text(card.getEtymology()));
+        }
         item.put("imageNo", text(card.getImageNo()));
         var translations = new HashMap<String, AttributeValue>();
         card.getTranslations().forEach((lang, value) -> translations.put(lang, text(value)));

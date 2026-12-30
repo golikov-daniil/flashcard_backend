@@ -114,7 +114,7 @@ Use existing tables or provision these resources before starting the app. The AP
 | `flashcard-users` | `DYNAMODB_USERS_TABLE` | `username` (String) | — | `userId`, `email`, `passwordHash` |
 | `flashcard-user-identifiers` | `DYNAMODB_USER_IDENTIFIERS_TABLE` | `value` (String, exact email) | `type` (String, always `EMAIL`) | `userId` (String) |
 | `flashcard-decks` | `DYNAMODB_DECKS_TABLE` | `deckId` (String) | — | `userId` (String), `name`, `cardCount` (Number), optional `description` |
-| `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional card fields and transient `deleting` token |
+| `flashcard-cards` | `DYNAMODB_CARDS_TABLE` | `deckId` (Number) | `back` (String) | `front`, `stage`, `lastReviewed`, `translations` (Map), optional `etymology` (String), other optional card fields and transient `deleting` token |
 | `flashcard-discord` (optional) | `DYNAMODB_DISCORD_TABLE` | `discordUserId` (String) | — | `flashcardUserId` (String), `code` (Map), `cardPreview` (Map). Each map includes its own `expiresAt` in Unix seconds. |
 
 Registration generates a UUID and writes the user and email claim in one conditional transaction. A duplicate username or email returns HTTP 409 and leaves both items unchanged. Login reads the user directly by username. Username and email matching is case- and accent-sensitive. Enter your exact username at login.
@@ -153,8 +153,8 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | `GET /user-decks` | List the user's decks with the stored `CardCount` for each deck. |
 | `POST /decks` | Create a deck using JSON `Name` and optional `Description`. |
 | `DELETE /decks/{deckId}` | Delete an owned deck, its cards and their referenced S3 images; retry if interrupted. |
-| `GET /lookup/{word}` | Generate suggested card fields without saving them. Optional query parameters: `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). |
-| `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Translations` (JSON text) and `image` (file). |
+| `GET /lookup/{word}` | Generate suggested card fields, including `Etymology` when available, without saving them. Optional query parameters: `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). |
+| `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Etymology`, `Translations` (JSON text) and `image` (file). |
 | `DELETE /flashcards` | Delete an owned card and its referenced image using JSON `DeckID` and exact `Back`; retry if interrupted. |
 | `GET /all-cards/{deckId}` | List every card in a deck. |
 | `GET /reviewable-cards/{deckId}` | List only the cards due for review. |

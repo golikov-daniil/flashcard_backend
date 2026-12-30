@@ -53,7 +53,7 @@ public class LookupController {
                             "",
                             "",
                             "",
-                            Map.of()
+                            Map.of(), ""
                     )
             );
         } catch (IOException e) {
@@ -67,7 +67,7 @@ public class LookupController {
                          "",
                          "",
                          "",
-                         Map.of()
+                         Map.of(), ""
                  )
             );
         }

@@ -18,6 +18,7 @@ public record FlashcardDTO(
         @JsonProperty("Synonyms") String Synonyms,
         @JsonProperty("PartOfSpeech") String PartOfSpeech,
         @JsonProperty("Classifiers") String Classifiers,
+        @JsonProperty("Etymology") String Etymology,
         @JsonProperty("Translations") Map<String, String> Translations,
         @JsonProperty("ImageNo") String ImageNo
 ) {
@@ -34,6 +35,7 @@ public record FlashcardDTO(
                 flashcard.getSynonyms(),
                 flashcard.getPartOfSpeech(),
                 flashcard.getClassifiers(),
+                flashcard.getEtymology(),
                 flashcard.getTranslations(),
                 flashcard.getImageNo()
         );

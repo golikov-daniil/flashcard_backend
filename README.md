@@ -1,6 +1,6 @@
 # Flashcard Backend
 
-A Java 21 / Spring Boot API for a vocabulary flashcard app. It stores decks and cards, schedules reviews using spaced repetition, and can use Google Gemini to suggest definitions, examples, synonyms and translations.
+A Java 21 / Spring Boot API for a vocabulary flashcard app. It stores decks and cards, schedules reviews using spaced repetition, and can use Google Gemini to suggest definitions, etymologies, examples, synonyms and translations.
 
 ## What it does
 
@@ -38,6 +38,8 @@ Deleting a card removes its record and referenced S3 image and decrements its de
 Deleting a deck removes its cards and the S3 objects referenced by them. If deletion fails, retry it to finish removing the remaining cards and images. S3 versioning, if enabled, retains older object versions.
 
 Card creation accepts `Translations` as JSON text and returns translations as a map. A review requires `DeckID`, `Back` and `Remembered`. User IDs are strings; a card is identified by its numeric deck ID and exact, case-sensitive back text.
+
+Lookup responses include `Etymology`, a brief origin in the selected response language when available. Pass `Etymology` as an optional multipart field when creating a card to save it; card lists return it for future reference. Existing cards may have no etymology.
 
 For lookup, optional query parameters include `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). The context helps Gemini choose the intended meaning. For example:
 

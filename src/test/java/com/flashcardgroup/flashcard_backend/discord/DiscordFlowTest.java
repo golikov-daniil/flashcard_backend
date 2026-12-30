@@ -120,7 +120,7 @@ class DiscordFlowTest {
         String word = "schlüpfte";
         String context = "Sie schlüpfte hinein.";
         LookupDTO generated = new LookupDTO("gelangte hindurch", "a different back", "", "Sie schlüpfte hinein.",
-                "1", "glitt", "verb", "", Map.of("fr", "se glissa"));
+                "1", "glitt", "verb", "", Map.of("fr", "se glissa"), "From German schlüpfen");
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
         when(gemini.lookup(word, "de", List.of("fr"), context)).thenReturn(generated);
@@ -136,7 +136,7 @@ class DiscordFlowTest {
                 .andExpect(jsonPath("$.data.flags").value(64));
         DiscordBot.Message preview = message("lookup");
         var wire = json.valueToTree(preview);
-        assertThat(preview.content()).contains(word, "gelangte hindurch", "Sie schlüpfte hinein.", "French: se glissa");
+        assertThat(preview.content()).contains(word, "gelangte hindurch", "Sie schlüpfte hinein.", "French: se glissa", "From German schlüpfen");
         var menu = wire.path("components").path(0).path("components").path(0);
         assertThat(menu.path("options").size()).isEqualTo(25);
         assertThat(menu.path("custom_id").asString()).isEqualTo("save:" + PREVIEW);
@@ -166,6 +166,7 @@ class DiscordFlowTest {
         assertThat(card.getDeckId()).isEqualTo(26);
         assertThat(card.getBack()).isEqualTo(word);
         assertThat(card.getFront()).isEqualTo(generated.Front());
+        assertThat(card.getEtymology()).isEqualTo(generated.Etymology());
         assertThat(card.getTranslations()).containsExactlyEntriesOf(generated.Translations());
         assertThat(card.getStage()).isEqualTo(1);
         assertThat(card.getLastReviewed()).isCloseTo(Instant.now().getEpochSecond(), org.assertj.core.data.Offset.offset(5L));
@@ -193,7 +194,7 @@ class DiscordFlowTest {
                         Optional.empty());
         when(gemini.lookup("dog", "word_language", List.of("ru", "fr"), context)).thenReturn(
                 new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "",
-                        Map.of("fr", "chien", "ru", "собака")));
+                        Map.of("fr", "chien", "ru", "собака"), ""));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
 
         dispatch(component("chosen", "translations:" + PREVIEW, List.of("ru", "fr"), DISCORD_USER), Instant.now())
@@ -211,7 +212,7 @@ class DiscordFlowTest {
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
         when(gemini.lookup("dog", "en", List.of(), null)).thenReturn(
-                new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "", Map.of()));
+                new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "", Map.of(), ""));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
 
         dispatch(command("default", "lookup", List.of(Map.of("name", "word", "value", "dog"))), Instant.now())
@@ -237,7 +238,7 @@ class DiscordFlowTest {
                 .andExpect(status().isOk());
         assertThat(message("foreign").content()).contains("preview is unavailable");
 
-        String draft = json.writeValueAsString(new LookupDTO("a definition", "word", "", "", "", "", "", "", Map.of()));
+        String draft = json.writeValueAsString(new LookupDTO("a definition", "word", "", "", "", "", "", "", Map.of(), ""));
         when(repository.draft(DISCORD_USER, PREVIEW)).thenReturn(Optional.of(new DiscordRepository.StoredDraft(USER, draft)));
 
         dispatch(component("deck", "save:" + PREVIEW, List.of("42"), DISCORD_USER), Instant.now())
@@ -245,6 +246,20 @@ class DiscordFlowTest {
         assertThat(message("deck").content()).contains("deck is unavailable");
         verify(data).ownsDeck(42, USER);
         verify(data, never()).addFlashcard(any(), anyString());
+    }
+
+    @Test
+    void olderPreviewWithoutEtymologyCanStillBeSaved() throws Exception {
+        String draft = "{\"Front\":\"meaning\",\"Back\":\"word\",\"Translations\":{}}";
+        when(repository.draft(DISCORD_USER, PREVIEW)).thenReturn(Optional.of(new DiscordRepository.StoredDraft(USER, draft)));
+        when(data.ownsDeck(42, USER)).thenReturn(true);
+        when(data.addFlashcard(any(), eq(USER))).thenReturn(true);
+        dispatch(component("old-draft", "save:" + PREVIEW, List.of("42"), DISCORD_USER), Instant.now())
+                .andExpect(status().isOk());
+        assertThat(message("old-draft").content()).contains("Card added");
+        var card = ArgumentCaptor.forClass(Flashcard.class);
+        verify(data).addFlashcard(card.capture(), eq(USER));
+        assertThat(card.getValue().getEtymology()).isNull();
     }
 
     private DiscordBot.Message message(String token) throws Exception {

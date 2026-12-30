@@ -57,6 +57,7 @@ public class FlashcardController {
         card.setSynonyms(form.Synonyms());
         card.setPartOfSpeech(form.PartOfSpeech());
         card.setClassifiers(form.Classifiers());
+        card.setEtymology(form.Etymology());
 
         if (form.Translations() != null && !form.Translations().isBlank()) {
             try {

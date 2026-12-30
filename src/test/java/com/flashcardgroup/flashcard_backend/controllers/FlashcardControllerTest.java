@@ -169,6 +169,23 @@ class FlashcardControllerTest {
                 .andExpect(status().isCreated());
     }
 
+    @Test
+    void etymologyIsAcceptedOnCreationAndReturnedForSavedCards() throws Exception {
+        when(dataService.ownsDeck(1, USER_ID)).thenReturn(true);
+        when(dataService.addFlashcard(any(), eq(USER_ID))).thenReturn(true);
+        mockMvc.perform(multipart("/flashcards").principal(owner)
+                        .param("DeckID", "1").param("Front", "river edge").param("Back", "bank")
+                        .param("Etymology", "From Old Norse banki"))
+                .andExpect(status().isCreated());
+        var card = org.mockito.ArgumentCaptor.forClass(Flashcard.class);
+        verify(dataService).addFlashcard(card.capture(), eq(USER_ID));
+        org.assertj.core.api.Assertions.assertThat(card.getValue().getEtymology()).isEqualTo("From Old Norse banki");
+        when(dataService.getAllCards(1, USER_ID)).thenReturn(List.of(card.getValue(), createMockFlashcard(1, "old", "old", 1)));
+        mockMvc.perform(get("/all-cards/1").principal(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].Etymology").value("From Old Norse banki"))
+                .andExpect(jsonPath("$[1].Etymology").isEmpty());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "{\"DeckID\":1,\"Back\":\"apple\"}",

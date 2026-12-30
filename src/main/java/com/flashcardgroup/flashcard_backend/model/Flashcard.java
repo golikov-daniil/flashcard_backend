@@ -16,6 +16,7 @@ public class Flashcard {
     private String synonyms;
     private String partOfSpeech;
     private String classifiers;
+    private String etymology;
     private Map<String, String> translations = new HashMap<>();
     private String imageNo;
 
@@ -73,6 +74,9 @@ public class Flashcard {
 
     public String getClassifiers() { return classifiers; }
     public void setClassifiers(String classifiers) { this.classifiers = classifiers; }
+
+    public String getEtymology() { return etymology; }
+    public void setEtymology(String etymology) { this.etymology = etymology; }
 
     public Map<String, String> getTranslations() { return translations; }
     public void setTranslations(Map<String, String> translations) {

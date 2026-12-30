@@ -13,6 +13,7 @@ public record FlashcardForm(
         String Synonyms,
         String PartOfSpeech,
         String Classifiers,
+        String Etymology,
         String Translations,
         MultipartFile image
 ) {}

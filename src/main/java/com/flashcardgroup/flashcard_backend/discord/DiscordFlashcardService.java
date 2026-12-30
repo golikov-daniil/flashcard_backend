@@ -84,7 +84,7 @@ class DiscordFlashcardService implements DiscordFlashcards {
         // The exact user input is the sort key and the word displayed in the preview.
         var draft = new LookupDTO(result.Front(), word, result.Metadata(), result.Example(),
                 result.OccurrenceIndices(), result.Synonyms(), result.PartOfSpeech(), result.Classifiers(),
-                result.Translations());
+                result.Translations(), result.Etymology());
         if (!discord.completeDraft(discordUserId, reservation, json.writeValueAsString(draft))) {
             throw new PreviewSupersededException();
         }
@@ -116,6 +116,7 @@ class DiscordFlashcardService implements DiscordFlashcards {
         card.setSynonyms(fields.Synonyms());
         card.setPartOfSpeech(fields.PartOfSpeech());
         card.setClassifiers(fields.Classifiers());
+        card.setEtymology(fields.Etymology());
         card.setTranslations(fields.Translations());
         try {
             return data.addFlashcard(card, userId) ? SaveResult.SAVED : SaveResult.DUPLICATE;
@@ -133,6 +134,6 @@ class DiscordFlashcardService implements DiscordFlashcards {
                         .thenComparingInt(DeckChoice::id))
                 .toList();
         return new Preview(id, draft.Back(), draft.Front(), draft.Example(), draft.PartOfSpeech(),
-                draft.Translations(), decks);
+                draft.Translations(), draft.Etymology(), decks);
     }
 }

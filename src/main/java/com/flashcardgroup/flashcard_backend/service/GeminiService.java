@@ -71,6 +71,7 @@ public class GeminiService {
                     "  \"Example\": \"one short example sentence that contains WORD\",\n" +
                     "  \"OccurrenceIndices\": \"comma-separated 0-based word indices of WORD inside Example; no spaces; e.g. '3' or '3,4'\",\n" +
                     "  \"Synonyms\": \"3-6 synonyms separated by '; ' (empty string if none)\",\n" +
+                    "  \"Etymology\": \"brief origin and history of WORD in RESPONSE_LANGUAGE; empty string if uncertain\",\n" +
                     "  \"PartOfSpeech\": \"noun/verb/adjective/etc (empty string if unknown)\",\n" +
                     "  \"Classifiers\": \"classifier tags if relevant (otherwise empty string)\"\n" +
                     "}\n\n" +
@@ -103,6 +104,7 @@ public class GeminiService {
                 "  \"Example\": \"one short example sentence that contains WORD\",\n" +
                 "  \"OccurrenceIndices\": \"comma-separated 0-based word indices of WORD inside Example; no spaces; e.g. '3' or '3,4'\",\n" +
                 "  \"Synonyms\": \"3-6 synonyms separated by '; ' (empty string if none)\",\n" +
+                "  \"Etymology\": \"brief origin and history of WORD in RESPONSE_LANGUAGE; empty string if uncertain\",\n" +
                 "  \"PartOfSpeech\": \"noun/verb/adjective/etc (empty string if unknown)\",\n" +
                 "  \"Classifiers\": \"classifier tags if relevant (otherwise empty string)\",\n" +
                 "  \"Translations\": {\n" +
@@ -121,7 +123,7 @@ public class GeminiService {
                 "Rules: Use plain text in all string fields, no markdown. Ensure valid JSON only.";
     }
 
-    private LookupDTO parseGeminiResponse(String word, String responseText) throws IOException {
+    LookupDTO parseGeminiResponse(String word, String responseText) throws IOException {
         try {
             // Remove markdown code blocks if present
             String cleanJson = responseText.trim();
@@ -149,6 +151,7 @@ public class GeminiService {
             String example = jsonNode.has("Example") ? jsonNode.get("Example").asText() : "";
             String occurrenceIndices = jsonNode.has("OccurrenceIndices") ? jsonNode.get("OccurrenceIndices").asText() : "";
             String synonyms = jsonNode.has("Synonyms") ? jsonNode.get("Synonyms").asText() : "";
+            String etymology = jsonNode.hasNonNull("Etymology") ? jsonNode.get("Etymology").asText() : "";
             String partOfSpeech = jsonNode.has("PartOfSpeech") ? jsonNode.get("PartOfSpeech").asText() : "";
             String classifiers = jsonNode.has("Classifiers") ? jsonNode.get("Classifiers").asText() : "";
 
@@ -161,7 +164,7 @@ public class GeminiService {
                 });
             }
 
-            return new LookupDTO(front, back, metadata, example, occurrenceIndices, synonyms, partOfSpeech, classifiers, translations);
+            return new LookupDTO(front, back, metadata, example, occurrenceIndices, synonyms, partOfSpeech, classifiers, translations, etymology);
         } catch (Exception e) {
             throw new IOException("Failed to parse Gemini response: " + e.getMessage(), e);
         }
