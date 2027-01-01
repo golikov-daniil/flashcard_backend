@@ -65,4 +65,41 @@ class DictionaryEvidenceServiceTest {
                 .satisfies(source -> assertThat(source.text()).contains("poison").doesNotContain("present"));
         assertThat(DictionaryEvidenceService.parseWikidata("gift", "fr", entities)).isEmpty();
     }
+
+    @Test
+    void exactItemDescriptionProvidesEvidenceForNalisnyky() throws Exception {
+        var items = json.readTree("""
+                {"search":[
+                  {"id":"Q96249487","label":"налисники","description":"млинці з начинкою",
+                   "match":{"type":"label","language":"uk","text":"налисники"}},
+                  {"id":"Q2","label":"налисники","description":"wrong language",
+                   "match":{"type":"label","language":"ru","text":"налисники"}},
+                  {"id":"Q3","label":"налисники","description":"alias only",
+                   "match":{"type":"alias","language":"uk","text":"налисники"}},
+                  {"id":"Q4","label":"налисники","description":"",
+                   "match":{"type":"label","language":"uk","text":"налисники"}},
+                  {"id":"Q5","label":"інша назва","description":"different label",
+                   "match":{"type":"label","language":"uk","text":"налисники"}}
+                ]}
+                """);
+        assertThat(DictionaryEvidenceService.parseWikidataItems("налисники", "uk", items))
+                .singleElement().satisfies(source -> {
+                    assertThat(source.url()).isEqualTo("https://www.wikidata.org/wiki/Q96249487");
+                    assertThat(source.text()).contains("млинці з начинкою");
+                });
+        assertThat(DictionaryEvidenceService.parseWikidataItems("налисник", "uk", items)).isEmpty();
+    }
+
+    @Test
+    void fallsBackToExactWikidataItemWhenNoLexemeOrDictionaryEntryExists() throws Exception {
+        var service = org.mockito.Mockito.spy(new DictionaryEvidenceService());
+        org.mockito.Mockito.doReturn(json.readTree("{}"))
+                .when(service).get(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.doReturn(json.readTree("""
+                {"search":[{"id":"Q96249487","label":"налисники","description":"млинці з начинкою",
+                "match":{"type":"label","language":"uk","text":"налисники"}}]}
+                """)).when(service).get(org.mockito.ArgumentMatchers.contains("action=wbsearchentities"));
+        assertThat(service.find("налисники", "uk")).singleElement()
+                .satisfies(source -> assertThat(source.url()).endsWith("Q96249487"));
+    }
 }

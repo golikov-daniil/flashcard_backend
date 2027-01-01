@@ -51,6 +51,15 @@ public class DictionaryEvidenceService {
                 result.addAll(parseWikidata(word, language, entities));
             }
         } catch (IOException | RuntimeException e) { /* Other evidence may still be usable. */ }
+        // Wikidata also contains concepts without a corresponding lexeme entry.
+        // Only an exact label in the requested language can serve as relevant evidence.
+        if (result.isEmpty()) {
+            try {
+                JsonNode items = get(WIKIDATA + "?action=wbsearchentities&type=item&limit=5&format=json&language=" +
+                        encode(language) + "&uselang=" + encode(language) + "&search=" + encode(word));
+                result.addAll(parseWikidataItems(word, language, items));
+            } catch (IOException | RuntimeException e) { /* An unavailable source is not a spelling judgment. */ }
+        }
         return List.copyOf(result);
     }
 
@@ -117,6 +126,23 @@ public class DictionaryEvidenceService {
             if (!glosses.isEmpty()) evidence.add(new Evidence("Wikidata " + id,
                     "https://www.wikidata.org/wiki/Lexeme:" + id, "Lemma language: " + String.join(", ", languages)
                     + ". Meanings: " + String.join("; ", glosses.subList(0, Math.min(glosses.size(), 12)))));
+        });
+        return evidence;
+    }
+
+    static List<Evidence> parseWikidataItems(String word, String language, JsonNode root) {
+        var evidence = new ArrayList<Evidence>();
+        root.path("search").forEach(item -> {
+            String id = item.path("id").asText("");
+            String label = item.path("label").asText("");
+            String description = item.path("description").asText("").trim();
+            JsonNode match = item.path("match");
+            if (!id.matches("Q[0-9]+") || !word.equals(label) || !word.equals(match.path("text").asText(""))
+                    || !"label".equals(match.path("type").asText(""))
+                    || !language.equals(match.path("language").asText(""))
+                    || description.isBlank() || description.length() > 500) return;
+            evidence.add(new Evidence("Wikidata " + id, "https://www.wikidata.org/wiki/" + id,
+                    "Wikidata item label (" + language + "): " + label + ". Item description: " + description));
         });
         return evidence;
     }
