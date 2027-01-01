@@ -104,9 +104,14 @@ public class DiscordRepository {
     }
 
     public Optional<String> beginTranslationSelection(String discordUserId, String word, String responseLanguage, String context) {
+        return beginTranslationSelection(discordUserId, word, null, responseLanguage, context);
+    }
+
+    public Optional<String> beginTranslationSelection(String discordUserId, String word, String wordLanguage, String responseLanguage, String context) {
         String id = newId();
         var fields = new HashMap<>(Map.of("word", text(word), "responseLanguage", text(responseLanguage)));
         if (context != null && !context.isBlank()) fields.put("context", text(context));
+        if (wordLanguage != null && !wordLanguage.isBlank()) fields.put("wordLanguage", text(wordLanguage));
         var lookup = AttributeValue.fromM(fields);
         return beginDraft(discordUserId, id, Map.of("id", text(id),
                 "expiresAt", number(now() + PREVIEW_SECONDS), "lookup", lookup)).map(DraftReservation::id);
@@ -125,7 +130,8 @@ public class DiscordRepository {
             var lookup = nested(nested(original, "cardPreview"), "lookup");
             return Optional.of(new PendingLookup(new DraftReservation(id, original.get("flashcardUserId").s()),
                     lookup.get("word").s(), lookup.get("responseLanguage").s(),
-                    lookup.containsKey("context") ? lookup.get("context").s() : null));
+                    lookup.containsKey("context") ? lookup.get("context").s() : null,
+                    lookup.containsKey("wordLanguage") ? lookup.get("wordLanguage").s() : null));
         } catch (ConditionalCheckFailedException e) {
             return Optional.empty();
         }
@@ -201,7 +207,11 @@ public class DiscordRepository {
 
     public record DraftReservation(String id, String flashcardUserId) {}
 
-    public record PendingLookup(DraftReservation reservation, String word, String responseLanguage, String context) {}
+    public record PendingLookup(DraftReservation reservation, String word, String responseLanguage, String context, String wordLanguage) {
+        public PendingLookup(DraftReservation reservation, String word, String responseLanguage, String context) {
+            this(reservation, word, responseLanguage, context, null);
+        }
+    }
 
     public record StoredDraft(String flashcardUserId, String json) {}
 }

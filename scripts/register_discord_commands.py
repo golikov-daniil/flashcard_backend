@@ -36,6 +36,11 @@ COMMANDS = [
             string_option("word", "A word or short phrase", required=True, max_length=1024),
             string_option("context", "A sentence showing how the word is used", required=False, max_length=1000),
             {
+                **string_option("word-language", "Language of the word (default: detect automatically)",
+                                required=False, max_length=2),
+                "choices": [{"name": name, "value": code} for name, code in LANGUAGES],
+            },
+            {
                 **string_option("response-language", "Language for the definition (default: language of the word)",
                                 required=False, max_length=13),
                 "choices": [{"name": "Language of the word", "value": "word_language"}]

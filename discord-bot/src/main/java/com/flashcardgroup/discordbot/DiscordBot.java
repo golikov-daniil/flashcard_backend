@@ -3,6 +3,9 @@ package com.flashcardgroup.discordbot;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -23,6 +26,9 @@ public final class DiscordBot {
     private static final String ALREADY_LINKED = "A Flashcard account is already linked. Use /unlink to disconnect it.";
     private final DiscordFlashcards flashcards;
     private final String connectUrl;
+    private final ConcurrentHashMap<String, RetryState> retryStates = new ConcurrentHashMap<>();
+    private record RetryState(String userId, String word, String wordLanguage, String responseLanguage,
+                              List<String> translations, String context, long expiresAt) {}
 
     public DiscordBot(DiscordFlashcards flashcards, URI publicBaseUrl) {
         if (!"https".equals(publicBaseUrl.getScheme()) || publicBaseUrl.getHost() == null
@@ -57,7 +63,7 @@ public final class DiscordBot {
 
     public static boolean updatesOriginalMessage(JsonNode interaction) {
         String id = interaction.path("data").path("custom_id").asString("");
-        return interaction.path("type").asInt() == 3 && (id.startsWith("page:") || id.startsWith("translations:"));
+        return interaction.path("type").asInt() == 3 && (id.startsWith("page:") || id.startsWith("card:") || id.startsWith("sources:") || id.startsWith("translations:"));
     }
 
     private Message link(String userId, String code) {
@@ -89,6 +95,12 @@ public final class DiscordBot {
             return Message.text("Context must be at most 1,000 characters.");
         }
         if (context.isBlank()) context = null;
+        String wordLanguage = option(data, "word-language").strip().toLowerCase(Locale.ROOT);
+        if (!wordLanguage.isEmpty() && !LANGUAGES.containsKey(wordLanguage)) {
+            return Message.text("Choose a language from the word-language menu.");
+        }
+        if (wordLanguage.isEmpty()) wordLanguage = null;
+        else if (wordLanguage.equals("ua")) wordLanguage = "uk";
         String responseLanguage = option(data, "response-language").strip().toLowerCase(Locale.ROOT);
         if (responseLanguage.isEmpty()) {
             responseLanguage = WORD_LANGUAGE;
@@ -98,7 +110,7 @@ public final class DiscordBot {
         }
         String translationLanguage = option(data, "translate-into");
         if (MULTIPLE_LANGUAGES.equals(translationLanguage)) {
-            return flashcards.beginTranslationSelection(userId, word, responseLanguage, context)
+            return flashcards.beginTranslationSelection(userId, word, wordLanguage, responseLanguage, context)
                     .map(DiscordBot::chooseTranslations).orElseGet(() -> connectMessage(userId));
         }
         if (!translationLanguage.isEmpty() && !LANGUAGES.containsKey(translationLanguage)) {
@@ -106,16 +118,19 @@ public final class DiscordBot {
         }
         List<String> translationLanguages = translationLanguage.isEmpty() ? List.of() : List.of(translationLanguage);
         try {
-            return flashcards.lookup(userId, word, responseLanguage, translationLanguages, context)
+            return flashcards.lookup(userId, word, wordLanguage, responseLanguage, translationLanguages, context)
                     .map(preview -> showPreview(preview, 0))
                     .orElseGet(() -> connectMessage(userId));
         } catch (DiscordFlashcards.PreviewSupersededException e) {
             return Message.text(PREVIEW_UNAVAILABLE);
+        } catch (DiscordFlashcards.LookupWarning e) {
+            return warning(userId, e);
         }
     }
 
     private Message component(String userId, JsonNode data) throws IOException {
         String[] action = data.path("custom_id").asString("").split(":", -1);
+        if (action.length == 2 && action[0].equals("retry")) return retry(userId, action[1]);
         if (action.length < 2 || !action[1].matches("[a-f0-9]{32}")) {
             return Message.text(PREVIEW_UNAVAILABLE);
         }
@@ -123,6 +138,16 @@ public final class DiscordBot {
             if (action.length == 3 && action[0].equals("page")) {
                 int page = Integer.parseInt(action[2]);
                 return flashcards.preview(userId, action[1]).map(preview -> showPreview(preview, page))
+                        .orElseGet(() -> Message.text(PREVIEW_UNAVAILABLE));
+            }
+            if (action.length == 4 && action[0].equals("card")) {
+                int cardPage = Integer.parseInt(action[2]), deckPage = Integer.parseInt(action[3]);
+                return flashcards.preview(userId, action[1]).map(preview -> showPreview(preview, deckPage, cardPage))
+                        .orElseGet(() -> Message.text(PREVIEW_UNAVAILABLE));
+            }
+            if (action.length == 3 && action[0].equals("sources")) {
+                int page = Integer.parseInt(action[2]);
+                return flashcards.preview(userId, action[1]).map(preview -> showSources(preview, page))
                         .orElseGet(() -> Message.text(PREVIEW_UNAVAILABLE));
             }
             if (action.length == 2 && action[0].equals("translations")) {
@@ -157,6 +182,8 @@ public final class DiscordBot {
                     .map(preview -> showPreview(preview, 0)).orElseGet(() -> Message.text(PREVIEW_UNAVAILABLE));
         } catch (DiscordFlashcards.PreviewSupersededException e) {
             return Message.text(PREVIEW_UNAVAILABLE);
+        } catch (DiscordFlashcards.LookupWarning e) {
+            return warning(userId, e);
         }
     }
 
@@ -170,54 +197,172 @@ public final class DiscordBot {
     }
 
     private static Message showPreview(DiscordFlashcards.Preview preview, int requestedPage) {
-        StringBuilder content = new StringBuilder();
-        content.append("**").append(excerpt(preview.word(), 260)).append("**");
-        if (preview.partOfSpeech() != null && !preview.partOfSpeech().isBlank()) {
-            content.append(" · ").append(excerpt(preview.partOfSpeech(), 80));
+        return showPreview(preview, requestedPage, 0);
+    }
+
+    private static Message showPreview(DiscordFlashcards.Preview preview, int requestedDeckPage, int requestedCardPage) {
+        var sources = safeSources(preview.sources());
+        var pages = cardPages(preview, sources);
+        int cardPage = Math.clamp(requestedCardPage, 0, pages.size() - 1);
+        String content = pages.get(cardPage);
+        List<DiscordFlashcards.DeckChoice> decks = preview.decks();
+        var rows = new ArrayList<Map<String, Object>>();
+        int deckPage = 0, lastDeckPage = 0;
+        if (decks.isEmpty()) {
+            content += "\n\nCreate a deck in Flashcard, then run /lookup again to save this card.";
+        } else {
+            lastDeckPage = (decks.size() - 1) / PAGE_SIZE;
+            deckPage = Math.clamp(requestedDeckPage, 0, lastDeckPage);
+            int start = deckPage * PAGE_SIZE;
+            var options = decks.subList(start, Math.min(start + PAGE_SIZE, decks.size())).stream()
+                    .map(deck -> Map.of("label", excerpt(deck.name(), 100), "value", Integer.toString(deck.id()),
+                            "description", "Deck " + deck.id())).toList();
+            rows.add(row(Map.of("type", 3, "custom_id", "save:" + preview.id(),
+                    "placeholder", "Choose a deck to save", "options", options)));
         }
-        content.append("\n").append(excerpt(preview.definition(), 900));
-        if (preview.synonyms() != null && !preview.synonyms().isBlank()) {
-            content.append("\n\n**Synonyms**\n").append(excerpt(preview.synonyms(), 350));
-        }
-        if (preview.etymology() != null && !preview.etymology().isBlank()) {
-            content.append("\n\n**Etymology**\n").append(excerpt(preview.etymology(), 350));
-        }
+        var buttons = new ArrayList<Map<String, Object>>();
+        if (cardPage > 0) buttons.add(cardButton("Previous details", preview.id(), cardPage - 1, deckPage));
+        if (cardPage + 1 < pages.size()) buttons.add(cardButton("More details", preview.id(), cardPage + 1, deckPage));
+        if (deckPage > 0) buttons.add(cardButton("Previous decks", preview.id(), cardPage, deckPage - 1));
+        if (deckPage < lastDeckPage) buttons.add(cardButton("Next decks", preview.id(), cardPage, deckPage + 1));
+        if (!sources.isEmpty()) buttons.add(Map.of("type", 2, "style", 2, "label", "View sources", "custom_id", "sources:" + preview.id() + ":0"));
+        if (!buttons.isEmpty()) rows.add(Map.of("type", 1, "components", buttons));
+        return new Message(content, rows);
+    }
+
+    private static Map<String, Object> cardButton(String label, String id, int cardPage, int deckPage) {
+        return Map.of("type", 2, "style", 2, "label", label, "custom_id", "card:" + id + ":" + cardPage + ":" + deckPage);
+    }
+
+    private static List<String> cardPages(DiscordFlashcards.Preview preview, List<String> sources) {
+        String header = "**" + excerpt(preview.word(), 120) + "**" +
+                (preview.partOfSpeech() == null || preview.partOfSpeech().isBlank() ? "" : " · " + excerpt(preview.partOfSpeech(), 80)) +
+                (preview.wordChecked() ? "\nWord check: valid (estimate)" : "");
+        var pages = new ArrayList<String>();
+        String reference = sources.isEmpty() ? "\nUnverified — no source citations were found."
+                : inlineSources(sources);
+        addCardSection(pages, header, "", preview.definition(), reference);
+        addCardSection(pages, header, "Synonyms", preview.synonyms(), "");
+        addCardSection(pages, header, "Etymology", preview.etymology(), sources.isEmpty() ? "" : reference);
         if (preview.translations() != null) {
             String translations = preview.translations().entrySet().stream()
                     .filter(entry -> entry.getValue() != null && !entry.getValue().isBlank())
-                    .map(entry -> LANGUAGES.getOrDefault(entry.getKey(), entry.getKey())
-                            + ": " + excerpt(entry.getValue(), 100))
+                    .map(entry -> LANGUAGES.getOrDefault(entry.getKey(), entry.getKey()) + ": " + entry.getValue())
                     .collect(Collectors.joining("\n"));
-            if (!translations.isEmpty()) {
-                content.append("\n\n**Translations**\n").append(translations);
-            }
+            addCardSection(pages, header, "Translations", translations, "");
         }
-        if (preview.example() != null && !preview.example().isBlank()) {
-            content.append("\n\n**Example**\n").append(excerpt(preview.example(), 500));
-        }
-        List<DiscordFlashcards.DeckChoice> decks = preview.decks();
-        if (decks.isEmpty()) {
-            String instruction = "\n\nCreate a deck in Flashcard, then run /lookup again to save this card.";
-            return Message.text(excerpt(content.toString(), MAX_MESSAGE_LENGTH - instruction.length()) + instruction);
-        }
+        addCardSection(pages, header, "Example", preview.example(), "");
+        return pages.isEmpty() ? List.of(header) : pages;
+    }
 
-        int lastPage = (decks.size() - 1) / PAGE_SIZE;
-        int page = Math.clamp(requestedPage, 0, lastPage);
-        int start = page * PAGE_SIZE;
-        var options = decks.subList(start, Math.min(start + PAGE_SIZE, decks.size())).stream()
-                .map(deck -> Map.of("label", excerpt(deck.name(), 100), "value", Integer.toString(deck.id()),
-                        "description", "Deck " + deck.id()))
-                .toList();
-        var rows = new ArrayList<Map<String, Object>>();
-        rows.add(row(Map.of("type", 3, "custom_id", "save:" + preview.id(),
-                "placeholder", "Choose a deck to save", "options", options)));
-        if (lastPage > 0) {
-            var buttons = new ArrayList<Map<String, Object>>();
-            if (page > 0) buttons.add(pageButton("Previous decks", preview.id(), page - 1));
-            if (page < lastPage) buttons.add(pageButton("Next decks", preview.id(), page + 1));
-            rows.add(Map.of("type", 1, "components", buttons));
+    private static void addCardSection(List<String> pages, String header, String title, String text, String reference) {
+        if (text == null || text.isBlank()) return;
+        String label = title.isEmpty() ? "" : "**" + title + "**\n";
+        int limit = Math.max(80, 1750 - header.length() - label.length() - reference.length());
+        int offset = 0;
+        while (offset < text.length()) {
+            int end = Math.min(text.length(), offset + limit);
+            if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+            String section = label + text.substring(offset, end) + reference;
+            if (pages.isEmpty() || pages.getLast().length() + section.length() + 2 > 1800) {
+                pages.add(header + "\n" + section);
+            } else {
+                int last = pages.size() - 1;
+                pages.set(last, pages.get(last) + "\n\n" + section);
+            }
+            offset = end;
         }
-        return new Message(excerpt(content.toString(), MAX_MESSAGE_LENGTH), rows);
+    }
+
+    private static String inlineSources(List<String> sources) {
+        var result = new StringBuilder(" (Search sources: ");
+        int included = 0;
+        for (int i = 0; i < sources.size(); i++) {
+            String link = reference(sources.get(i), i + 1);
+            if (result.length() + link.length() + 4 > 1300) continue;
+            if (included++ > 0) result.append(" ");
+            result.append(link);
+        }
+        if (included < sources.size()) result.append(" …");
+        return result.append(")").toString();
+    }
+
+    private static List<String> safeSources(List<String> sources) {
+        if (sources == null) return List.of();
+        return sources.stream().filter(value -> {
+            if (value == null || value.length() > 1200) return false;
+            try {
+                URI uri = URI.create(value);
+                return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) &&
+                        uri.getHost() != null && uri.getUserInfo() == null && !value.contains(" ");
+            } catch (IllegalArgumentException e) { return false; }
+        }).distinct().toList();
+    }
+
+    private static String reference(String url, int number) {
+        return url.contains(")") ? "[" + number + "] <" + url + ">" : "[" + number + "](" + url + ")";
+    }
+
+    private static Message showSources(DiscordFlashcards.Preview preview, int requestedPage) {
+        var sources = safeSources(preview.sources());
+        if (sources.isEmpty()) return Message.text("No source citations were found for this lookup.");
+        var pages = new ArrayList<String>();
+        boolean omitted = preview.sources() != null && preview.sources().stream().distinct().count() > sources.size();
+        String heading = omitted ? "**Sources** (some links could not be displayed safely)\n" : "**Sources**\n";
+        var current = new StringBuilder(heading);
+        for (int i = 0; i < sources.size(); i++) {
+            String line = reference(sources.get(i), i + 1) + "\n";
+            if (current.length() + line.length() > 1800) { pages.add(current.toString()); current = new StringBuilder(heading); }
+            current.append(line);
+        }
+        pages.add(current.toString());
+        int page = Math.clamp(requestedPage, 0, pages.size() - 1);
+        var buttons = new ArrayList<Map<String, Object>>();
+        if (page > 0) buttons.add(Map.of("type", 2, "style", 2, "label", "Previous sources", "custom_id", "sources:" + preview.id() + ":" + (page - 1)));
+        if (page + 1 < pages.size()) buttons.add(Map.of("type", 2, "style", 2, "label", "Next sources", "custom_id", "sources:" + preview.id() + ":" + (page + 1)));
+        buttons.add(pageButton("Back to card", preview.id(), 0));
+        return new Message(pages.get(page), List.of(Map.of("type", 1, "components", buttons)));
+    }
+
+    private Message warning(String userId, DiscordFlashcards.LookupWarning warning) {
+        StringBuilder text = new StringBuilder(warning.getMessage());
+        if (warning.suggestion != null && !warning.suggestion.isBlank())
+            text.append(" Suggested spelling: **").append(excerpt(warning.suggestion, 200)).append("**.");
+        var sources = safeSources(warning.sources);
+        if (!sources.isEmpty()) text.append(" ").append(reference(sources.getFirst(), 1));
+        else text.append(" No source citations were found.");
+        String id = retryId(userId, warning);
+        if (id == null) {
+            if (warning.suggestion != null && !warning.suggestion.isBlank()) text.append(" Run /lookup with the suggested spelling to try again.");
+            return Message.text(text.toString());
+        }
+        return new Message(text.toString(), List.of(row(Map.of("type", 2, "style", 2, "label", "Look up suggested spelling", "custom_id", id))));
+    }
+
+    private String retryId(String userId, DiscordFlashcards.LookupWarning warning) {
+        if (warning.suggestion == null || warning.suggestion.isBlank() ||
+                warning.suggestion.getBytes(StandardCharsets.UTF_8).length > 1024) return null;
+        long now = Instant.now().getEpochSecond();
+        retryStates.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
+        if (retryStates.size() >= 1024) return null;
+        String id = UUID.randomUUID().toString().replace("-", "");
+        retryStates.put(id, new RetryState(userId, warning.suggestion, warning.wordLanguage, warning.responseLanguage,
+                List.copyOf(warning.translations), warning.context, now + 900));
+        return "retry:" + id;
+    }
+
+    private Message retry(String userId, String id) throws IOException {
+        if (!id.matches("[a-f0-9]{32}")) return Message.text(PREVIEW_UNAVAILABLE);
+        var retry = retryStates.get(id);
+        if (retry == null || !retry.userId().equals(userId) || retry.expiresAt() <= Instant.now().getEpochSecond()) {
+            return Message.text(PREVIEW_UNAVAILABLE);
+        }
+        try {
+            return flashcards.lookup(userId, retry.word(), retry.wordLanguage(), retry.responseLanguage(),
+                    retry.translations(), retry.context()).map(preview -> showPreview(preview, 0))
+                    .orElseGet(() -> connectMessage(userId));
+        } catch (DiscordFlashcards.PreviewSupersededException e) { return Message.text(PREVIEW_UNAVAILABLE); }
+          catch (DiscordFlashcards.LookupWarning e) { return warning(userId, e); }
     }
 
     private static String option(JsonNode data, String name) {

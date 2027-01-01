@@ -10,7 +10,7 @@ Application code lives under `src/main/java/com/flashcardgroup/flashcard_backend
 - **Persistence:** `service/DataService` coordinates the DynamoDB repositories in `repo/`. Keep writes conditional and verify deck ownership in card transactions. User and deck keys are Strings. Cards use a numeric `deckId` partition key and the exact `back` String as the sort key. Store translations as a map on the card. Check schema changes against an isolated DynamoDB instance.
 - **Review logic:** `FlashcardController.updateCard` changes the stage and timestamp. `DataService.getReviewableCards` filters the deck using `Flashcard.shouldReview()`. Keep these paths consistent: `LastReviewed` is Unix **seconds**, not milliseconds, and stages range from 1 to 6.
 - **Authentication:** `AuthController` handles registration and login. `UserRepository` stores users by exact username and creates the user and email claim in one transaction. `security/SecurityConfig` defines public routes. `JwtAuthenticationFilter` sets a `SignedInUser` principal with the stable user ID and username. Use the ID for authorization and preserve imported IDs as strings. Keep password hashing behind `PasswordEncoder`.
-- **External services:** `GeminiService` builds the lookup prompt and parses the response into `LookupDTO`. Keep the prompt, parser, and DTO aligned. For images, use `ImageStorageService`; `S3ImageStorageService` handles validation and storage. `ImageNo` is an object key, not a URL.
+- **External services:** `OpenAIWebLookupService` builds the web-search and card-preview prompts and parses their responses. Keep the prompt, parser, and DTO aligned. For images, use `ImageStorageService`; `S3ImageStorageService` handles validation and storage. `ImageNo` is an object key, not a URL.
 - **Discord:** The `discord-bot` Gradle module owns Discord's interaction protocol and chat presentation. The API's `discord/` package handles the Spring endpoints and adapts them to the existing lookup, deck, and card services. `repo/DiscordRepository` stores links, one-time codes, and previews.
 
 ## Preserve the client contract
@@ -31,7 +31,7 @@ Use JDK 21 and the Gradle wrapper from the repository root. Tests mirror the app
 ```
 
 - Add regression coverage for changed behavior, including the relevant error or boundary case. `FlashcardControllerTest` uses MockMvc with filters disabled, so it does not verify authentication. Use a filter-enabled test for access rules.
-- Keep tests independent of live cloud services. Gradle selects the `test` profile. `config/TestS3Config` supplies mock `DynamoDbClient`, `S3Client` and `GeminiService` beans. The Docker image build skips tests, so it is not a substitute for the Gradle checks.
+- Keep tests independent of live cloud services. Gradle selects the `test` profile. `config/TestS3Config` supplies mock `DynamoDbClient`, `S3Client` and `OpenAIWebLookupService` beans. The Docker image build skips tests, so it is not a substitute for the Gradle checks.
 - `DiscordFlowTest` uses signed requests and the real security filters. To also exercise the link and draft schema, run `DISCORD_TEST_DYNAMODB_PORT=<local-port> ./gradlew test --tests '*DiscordRepositoryLocalTest' --rerun-tasks` against DynamoDB Local. The test creates and removes its own temporary table on loopback.
 - [CI](.github/workflows/ci.yml) builds the application. Shared AWS infrastructure is maintained in the separate `flashcard-infra` repository. Do not apply infrastructure changes as part of routine verification.
 
@@ -49,8 +49,8 @@ The API connects to **live DynamoDB tables** in `us-west-2` by default. Registra
    AWS_SECRET_ACCESS_KEY=<development-secret-access-key>
    JWT_SECRET=<generated-secret>
    AWS_S3_BUCKET_NAME=unused
-   GEMINI_MODEL=unused
-   GEMINI_API_KEY=unused
+   OPENAI_API_KEY=<openai-api-key-for-web-lookup>
+   OPENAI_MODEL=gpt-6.1-terra
    ```
 
 2. Start the API on [localhost:3000](http://localhost:3000/ping).
@@ -63,7 +63,7 @@ Run `docker compose up` again after changing keys so Compose recreates the conta
 
 To run on the host, set the application settings and AWS credentials in your shell or IDE and run `./gradlew bootRun`. You can also select a local AWS profile with `AWS_PROFILE`. The default host port is `8080` (override with `PORT`). Compose reads `.env` automatically, while Gradle uses the shell environment.
 
-Image requests require the bucket name, region and S3 read/write access. Deck deletion also requires `s3:DeleteObject` on the image objects. Word lookups require a working Gemini model and API key. The `unused` placeholders allow startup while those services are unconfigured.
+Image requests require the bucket name, region and S3 read/write access. Deck deletion also requires `s3:DeleteObject` on the image objects. The web lookup requires `OPENAI_API_KEY`; `OPENAI_MODEL` is optional and defaults to `gpt-6.1-terra`. Both HTTP lookup routes and Discord use this OpenAI configuration; a missing key leaves lookup unavailable but does not prevent startup. On EC2, add the OpenAI settings to the existing runtime Parameter Store value before using web lookup; model and search usage incur API charges.
 
 ## Deployment
 
@@ -102,7 +102,7 @@ Discord is optional and ships in the API image. To enable it:
    ```
 
 4. After the API starts, set **Interactions Endpoint URL** to `https://api.example.com/discord/interactions` in **General Information**. Discord sends a signed ping to verify it.
-5. Run `python3 scripts/register_discord_commands.py` from the repository root with `DISCORD_APPLICATION_ID` and the app's `DISCORD_BOT_TOKEN` in your shell environment. Keep the token private. The API only needs the application's public key and ID. The script creates or updates the three commands individually; rerun it after deploying changes to command options such as `/lookup`'s optional `context` sentence.
+5. Run `python3 scripts/register_discord_commands.py` from the repository root with `DISCORD_APPLICATION_ID` and the app's `DISCORD_BOT_TOKEN` in your shell environment. Keep the token private. The API only needs the application's public key and ID. The script creates or updates the three commands individually; rerun it after deploying changes to command options such as `/lookup`'s optional `word-language` and `context` inputs.
 6. Open the generated install link and choose **Add to My Apps**. Try `/link` and `/lookup` from a Discord chat.
 
 ## DynamoDB setup
@@ -153,7 +153,8 @@ Use the `token` from the login response as `Authorization: Bearer <token>` for a
 | `GET /user-decks` | List the user's decks with the stored `CardCount` for each deck. |
 | `POST /decks` | Create a deck using JSON `Name` and optional `Description`. |
 | `DELETE /decks/{deckId}` | Delete an owned deck, its cards and their referenced S3 images; retry if interrupted. |
-| `GET /lookup/{word}` | Generate suggested card fields, including `Etymology` when available, without saving them. Optional query parameters: `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). |
+| `GET /lookup-web/{word}` | Web lookup with inline sources and a card preview; the lookup itself does not save. Accepts the same language and context options as `/lookup/{word}`. |
+| `GET /lookup/{word}` | Generate a flat compatibility response with suggested card fields, including `Etymology` when available, without saving them. Optional query parameters: `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). |
 | `POST /flashcards` | Create a card using `multipart/form-data` with `DeckID`, `Front`, `Back`, and optional fields such as `Etymology`, `Translations` (JSON text) and `image` (file). |
 | `DELETE /flashcards` | Delete an owned card and its referenced image using JSON `DeckID` and exact `Back`; retry if interrupted. |
 | `GET /all-cards/{deckId}` | List every card in a deck. |

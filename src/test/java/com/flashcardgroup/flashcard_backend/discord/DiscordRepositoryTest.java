@@ -38,9 +38,12 @@ class DiscordRepositoryTest {
                     "cardPreview", fromM(Map.of("lookup", fromM(oldLookup))))).build();
         });
         var repository = new DiscordRepository(db, "table");
-        repository.beginTranslationSelection("123", "bank", "en", "The river bank.").orElseThrow();
+        repository.beginTranslationSelection("123", "bank", "en", "uk", "The river bank.").orElseThrow();
         Map<String, AttributeValue> lookup = requests.getFirst().expressionAttributeValues().get(":draft").m().get("lookup").m();
         assertThat(lookup.get("context").s()).isEqualTo("The river bank.");
-        assertThat(repository.takeTranslationSelection("123", "id").orElseThrow().context()).isNull();
+        assertThat(lookup.get("wordLanguage").s()).isEqualTo("en");
+        var old = repository.takeTranslationSelection("123", "id").orElseThrow();
+        assertThat(old.context()).isNull();
+        assertThat(old.wordLanguage()).isNull();
     }
 }

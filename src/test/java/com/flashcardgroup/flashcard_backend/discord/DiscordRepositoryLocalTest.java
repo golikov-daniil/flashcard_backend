@@ -76,11 +76,12 @@ class DiscordRepositoryLocalTest {
                 assertThat(repository.draft("456", second.id())).isEmpty();
                 assertThat(repository.completeDraft("456", second, "{}")).isFalse();
 
-                String picker = repository.beginTranslationSelection("456", "dog", "word_language", "The dog ran home.").orElseThrow();
+                String picker = repository.beginTranslationSelection("456", "dog", "en", "word_language", "The dog ran home.").orElseThrow();
                 assertThat(repository.takeTranslationSelection("789", picker)).isEmpty();
                 var picked = repository.takeTranslationSelection("456", picker).orElseThrow();
                 assertThat(picked.word()).isEqualTo("dog");
                 assertThat(picked.responseLanguage()).isEqualTo("word_language");
+                assertThat(picked.wordLanguage()).isEqualTo("en");
                 assertThat(picked.context()).isEqualTo("The dog ran home.");
                 assertThat(picked.reservation().flashcardUserId()).isEqualTo("user-one");
                 assertThat(repository.takeTranslationSelection("456", picker)).isEmpty();

@@ -8,7 +8,8 @@ import com.flashcardgroup.flashcard_backend.model.Flashcard;
 import com.flashcardgroup.flashcard_backend.repo.DiscordRepository;
 import com.flashcardgroup.flashcard_backend.security.JwtService;
 import com.flashcardgroup.flashcard_backend.service.DataService;
-import com.flashcardgroup.flashcard_backend.service.GeminiService;
+import com.flashcardgroup.flashcard_backend.service.OpenAIWebLookupService;
+import com.flashcardgroup.flashcard_backend.dto.WebLookupResponse;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,13 +59,19 @@ class DiscordFlowTest {
 
     @MockitoBean DiscordRepository repository;
     @MockitoBean DiscordWebhookClient webhook;
-    @MockitoBean GeminiService gemini;
+    @MockitoBean OpenAIWebLookupService lookup;
     @MockitoBean DataService data;
 
     @DynamicPropertySource
     static void discordKey(DynamicPropertyRegistry registry) {
         byte[] encoded = DISCORD_KEY.getPublic().getEncoded();
         registry.add("discord.public-key", () -> HexFormat.of().formatHex(encoded, encoded.length - 32, encoded.length));
+    }
+
+    private static WebLookupResponse webResult(LookupDTO card) {
+        return new WebLookupResponse("cited", List.of(new WebLookupResponse.Part("Example", List.of(
+                new WebLookupResponse.Citation("Dictionary", "https://example.org/word", 0, 7)))),
+                new WebLookupResponse.WordCheck("valid", null, ""), card);
     }
 
     @Test
@@ -79,7 +86,7 @@ class DiscordFlowTest {
                 .andExpect(status().isUnauthorized());
         dispatch("{\"type\":1}", Instant.now().minusSeconds(600)).andExpect(status().isUnauthorized());
         dispatch("{\"type\":1}", Instant.now()).andExpect(status().isOk()).andExpect(jsonPath("$.type").value(1));
-        verifyNoInteractions(repository, gemini, data, webhook);
+        verifyNoInteractions(repository, lookup, data, webhook);
     }
 
     @Test
@@ -123,13 +130,13 @@ class DiscordFlowTest {
                 "1", "glitt", "verb", "", Map.of("fr", "se glissa"), "From German schlüpfen");
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
-        when(gemini.lookup(word, "de", List.of("fr"), context)).thenReturn(generated);
+        when(lookup.lookup(word, "de", "de", List.of("fr"), context)).thenReturn(webResult(generated));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
         when(data.getDecksByUserId(USER)).thenReturn(IntStream.rangeClosed(1, 26)
                 .mapToObj(id -> new Deck(id, USER, "Vocabulary %02d".formatted(id), null, 0)).toList());
 
         dispatch(command("lookup", "lookup", List.of(Map.of("name", "word", "value", word),
-                Map.of("name", "response-language", "value", "de"), Map.of("name", "translate-into", "value", "fr"),
+                Map.of("name", "word-language", "value", "de"), Map.of("name", "response-language", "value", "de"), Map.of("name", "translate-into", "value", "fr"),
                 Map.of("name", "context", "value", context))),
                 Instant.now())
                 .andExpect(status().isOk()).andExpect(jsonPath("$.type").value(5))
@@ -174,30 +181,30 @@ class DiscordFlowTest {
         assertThat(card.getTranslations()).containsExactlyEntriesOf(generated.Translations());
         assertThat(card.getStage()).isEqualTo(1);
         assertThat(card.getLastReviewed()).isCloseTo(Instant.now().getEpochSecond(), org.assertj.core.data.Offset.offset(5L));
-        verify(gemini, times(1)).lookup(word, "de", List.of("fr"), context);
+        verify(lookup, times(1)).lookup(word, "de", "de", List.of("fr"), context);
     }
 
     @Test
-    void multipleTranslationsArePickedTogetherBeforeCallingGemini() throws Exception {
+    void multipleTranslationsArePickedTogetherBeforeCallingOpenAI() throws Exception {
         String context = "The dog ran home.";
-        when(repository.beginTranslationSelection(DISCORD_USER, "dog", "word_language", context))
+        when(repository.beginTranslationSelection(DISCORD_USER, "dog", "en", "word_language", context))
                 .thenReturn(Optional.of(PREVIEW));
         dispatch(command("languages", "lookup", List.of(Map.of("name", "word", "value", "dog"),
-                Map.of("name", "translate-into", "value", "multiple"),
+                Map.of("name", "translate-into", "value", "multiple"), Map.of("name", "word-language", "value", "en"),
                 Map.of("name", "context", "value", context))), Instant.now()).andExpect(status().isOk());
         var menu = json.valueToTree(message("languages")).path("components").path(0).path("components").path(0);
         assertThat(menu.path("custom_id").asString()).isEqualTo("translations:" + PREVIEW);
         assertThat(menu.path("max_values").asInt()).isEqualTo(6);
         assertThat(menu.path("options").size()).isEqualTo(6);
-        verifyNoInteractions(gemini);
+        verifyNoInteractions(lookup);
 
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.takeTranslationSelection(DISCORD_USER, PREVIEW))
-                .thenReturn(Optional.of(new DiscordRepository.PendingLookup(reservation, "dog", "word_language", context)),
+                .thenReturn(Optional.of(new DiscordRepository.PendingLookup(reservation, "dog", "word_language", context, "en")),
                         Optional.empty());
-        when(gemini.lookup("dog", "word_language", List.of("ru", "fr"), context)).thenReturn(
+        when(lookup.lookup("dog", "en", "word_language", List.of("ru", "fr"), context)).thenReturn(webResult(
                 new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "",
-                        Map.of("fr", "chien", "ru", "собака"), ""));
+                        Map.of("fr", "chien", "ru", "собака"), "")));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
 
         dispatch(component("chosen", "translations:" + PREVIEW, List.of("ru", "fr"), DISCORD_USER), Instant.now())
@@ -207,21 +214,81 @@ class DiscordFlowTest {
         dispatch(component("stale", "translations:" + PREVIEW, List.of("ru", "fr"), DISCORD_USER), Instant.now())
                 .andExpect(status().isOk());
         assertThat(message("stale").content()).contains("preview is unavailable");
-        verify(gemini, times(1)).lookup("dog", "word_language", List.of("ru", "fr"), context);
+        verify(lookup, times(1)).lookup("dog", "en", "word_language", List.of("ru", "fr"), context);
     }
 
     @Test
     void lookupWithoutLanguageOptionsDefaultsToWordLanguage() throws Exception {
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
-        when(gemini.lookup("Hund", "word_language", List.of(), null)).thenReturn(
-                new LookupDTO("ein domestiziertes Tier", "Hund", "", "", "", "", "", "", Map.of(), ""));
+        when(lookup.lookup("Hund", null, "word_language", List.of(), null)).thenReturn(webResult(
+                new LookupDTO("ein domestiziertes Tier", "Hund", "", "", "", "", "", "", Map.of(), "")));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
 
         dispatch(command("default", "lookup", List.of(Map.of("name", "word", "value", "Hund"))), Instant.now())
                 .andExpect(status().isOk());
         assertThat(message("default").content()).contains("ein domestiziertes Tier").doesNotContain("**Synonyms**");
-        verify(gemini).lookup("Hund", "word_language", List.of(), null);
+        verify(lookup).lookup("Hund", null, "word_language", List.of(), null);
+    }
+
+    @Test
+    void spellingWarningHasSourcesAndCorrectionReusesLookupOptionsWithoutSaving() throws Exception {
+        String context = "I recieve mail. " + "x".repeat(700);
+        var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
+        when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
+        var warning = new WebLookupResponse("cited", List.of(new WebLookupResponse.Part("Warning", List.of(
+                new WebLookupResponse.Citation("Dictionary", "https://example.org/spelling", 0, 7)))),
+                new WebLookupResponse.WordCheck("possible_misspelling", "receive", "Typo"), null);
+        when(lookup.lookup("recieve", "en", "ua", List.of("fr"), context)).thenReturn(warning);
+        dispatch(command("typo", "lookup", List.of(Map.of("name", "word", "value", "recieve"),
+                Map.of("name", "word-language", "value", "en"), Map.of("name", "response-language", "value", "ua"),
+                Map.of("name", "translate-into", "value", "fr"), Map.of("name", "context", "value", context))),
+                Instant.now()).andExpect(status().isOk());
+        var typo = message("typo");
+        assertThat(typo.content()).contains("Possible misspelling", "receive", "https://example.org/spelling");
+        verify(repository, never()).completeDraft(anyString(), any(), anyString());
+        verify(data, never()).addFlashcard(any(), anyString());
+        String retryId = json.valueToTree(typo).path("components").path(0).path("components").path(0).path("custom_id").asString();
+        assertThat(retryId).startsWith("retry:");
+        dispatch(component("foreign-retry", retryId, List.of(), "789"), Instant.now()).andExpect(status().isOk());
+        assertThat(message("foreign-retry").content()).contains("preview is unavailable");
+        verify(lookup, never()).lookup("receive", "en", "ua", List.of("fr"), context);
+        when(lookup.lookup("receive", "en", "ua", List.of("fr"), context)).thenReturn(webResult(
+                new LookupDTO("отримувати", "receive", "", "", "", "", "verb", "", Map.of("fr", "recevoir"), "")));
+        when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
+        dispatch(component("retry", retryId, List.of(), DISCORD_USER), Instant.now()).andExpect(status().isOk());
+        assertThat(message("retry").content()).contains("отримувати");
+        verify(lookup).lookup("receive", "en", "ua", List.of("fr"), context);
+    }
+
+    @Test
+    void sourcePageKeepsProviderLinksClickableAndReturnsToCard() throws Exception {
+        var card = new LookupDTO("corner room", "алькеж", "", "", "", "", "noun", "", Map.of(), "from Polish");
+        String draft = json.writeValueAsString(Map.of("Card", card,
+                "Sources", List.of("https://example.org/dictionary", "https://example.org/etymology")));
+        when(repository.draft(DISCORD_USER, PREVIEW)).thenReturn(Optional.of(new DiscordRepository.StoredDraft(USER, draft)));
+        dispatch(component("sources", "sources:" + PREVIEW + ":0", List.of(), DISCORD_USER), Instant.now())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.type").value(6));
+        assertThat(message("sources").content()).contains("[1](https://example.org/dictionary)",
+                "[2](https://example.org/etymology)");
+        assertThat(message("sources").components().toString()).contains("Back to card");
+    }
+
+    @Test
+    void selectedUkrainianWordLanguageIsNormalizedAndInvalidValuesAreRejected() throws Exception {
+        var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
+        when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
+        when(lookup.lookup("алькеж", "uk", "word_language", List.of(), null)).thenReturn(webResult(
+                new LookupDTO("кутова кімната", "алькеж", "", "", "", "", "noun", "", Map.of(), "")));
+        when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
+        dispatch(command("ukrainian", "lookup", List.of(Map.of("name", "word", "value", "алькеж"),
+                Map.of("name", "word-language", "value", "ua"))), Instant.now()).andExpect(status().isOk());
+        assertThat(message("ukrainian").content()).contains("кутова кімната");
+        verify(lookup).lookup("алькеж", "uk", "word_language", List.of(), null);
+        dispatch(command("bad-language", "lookup", List.of(Map.of("name", "word", "value", "word"),
+                Map.of("name", "word-language", "value", "bogus"))), Instant.now()).andExpect(status().isOk());
+        assertThat(message("bad-language").content()).contains("word-language menu");
+        verifyNoMoreInteractions(lookup);
     }
 
     @Test
@@ -230,7 +297,7 @@ class DiscordFlowTest {
                 Map.of("name", "context", "value", "a".repeat(1001)))), Instant.now())
                 .andExpect(status().isOk());
         assertThat(message("long-context").content()).contains("at most 1,000 characters");
-        verifyNoInteractions(gemini);
+        verifyNoInteractions(lookup);
     }
 
     @Test

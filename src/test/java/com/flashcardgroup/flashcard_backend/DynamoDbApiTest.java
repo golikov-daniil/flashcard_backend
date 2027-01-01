@@ -118,6 +118,7 @@ class DynamoDbApiTest {
 
     @Test
     void deckEndpointsRequireAuthenticationAndValidateName() throws Exception {
+        mvc.perform(get("/lookup-web/word")).andExpect(status().isUnauthorized());
         mvc.perform(post("/decks").contentType(APPLICATION_JSON).content("{\"Name\":\"Words\"}"))
                 .andExpect(status().isUnauthorized());
         mvc.perform(delete("/decks/9")).andExpect(status().isUnauthorized());
