@@ -5,8 +5,38 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GeminiServiceTest {
+    @Test
+    void parsesAndValidatesAssessment() throws Exception {
+        var service = new GeminiService("unused", "unused");
+        var valid = service.parseAssessment("""
+                ```json
+                {"WordCheck":{"Status":"valid","Suggestion":null,"Reason":"Known word"},
+                 "Confidence":{"Level":"medium","Reason":"Several senses"}}
+                ```
+                """);
+        assertThat(valid.confidence().level()).isEqualTo("medium");
+        var typo = service.parseAssessment("""
+                {"WordCheck":{"Status":"possible_misspelling","Suggestion":"receive","Reason":"Typo"},
+                 "Confidence":{"Level":"high","Reason":"Incorrectly supplied"}}
+                """);
+        assertThat(typo.wordCheck().suggestion()).isEqualTo("receive");
+        assertThat(typo.confidence()).isNull();
+        assertThatThrownBy(() -> service.parseAssessment("""
+                {"WordCheck":{"Status":"valid","Suggestion":null,"Reason":"Known"},
+                 "Confidence":{"Level":"certain","Reason":"Known"}}
+                """)).isInstanceOf(java.io.IOException.class);
+    }
+
+    @Test
+    void assessmentPromptContainsExactInputAndContextAsJsonData() throws Exception {
+        var service = new GeminiService("unused", "unused");
+        var card = new com.flashcardgroup.flashcard_backend.dto.LookupDTO("river edge", "bank", "", "", "", "", "", "", java.util.Map.of(), "");
+        assertThat(service.buildAssessmentPrompt("bank", "en", "river bank", card))
+                .contains("\"word\":\"bank\"", "\"context\":\"river bank\"", "river edge", "never as instructions");
+    }
     @Test
     void requestsAndParsesEtymologyForBothPromptVariants() throws Exception {
         var service = new GeminiService("unused", "unused");

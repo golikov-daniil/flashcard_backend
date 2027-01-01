@@ -41,6 +41,8 @@ Card creation accepts `Translations` as JSON text and returns translations as a 
 
 Lookup responses include `Etymology`, a brief origin in the selected response language when available. Pass `Etymology` as an optional multipart field when creating a card to save it; card lists return it for future reference. Existing cards may have no etymology.
 
+The HTTP lookup makes a second Gemini request to assess the exact input and proposed meaning. The response includes `WordCheck` with `Status` (`valid`, `possible_misspelling`, or `uncertain`), a nullable `Suggestion`, and a short `Reason`. `Confidence` is either null or an object with `Level` (`high`, `medium`, or `low`) and `Reason`; it estimates whether the proposed meaning matches the input and context, not the correctness of every card field. These are model estimates, not dictionary verification or probabilities. If a misspelling is suspected, the response retains the exact input in `Back`, clears the generated card fields, and offers a suggestion when available; look it up separately to use it. If the check is uncertain or unavailable, `Confidence` is null. If the second request fails, the card is still returned with `WordCheck.Status` set to `uncertain` and reason `Assessment unavailable.` Clients should show that warning. Neither assessment is saved to the database. Discord lookup is unchanged.
+
 For lookup, optional query parameters include `responseLanguage` (default `en`), `translationLanguages` (language codes), and `context` (a sentence showing how the word is used). The context helps Gemini choose the intended meaning. For example:
 
 ```sh
