@@ -133,7 +133,7 @@ class DiscordFlashcardService implements DiscordFlashcards {
                 .sorted(Comparator.comparing(DeckChoice::name, String.CASE_INSENSITIVE_ORDER)
                         .thenComparingInt(DeckChoice::id))
                 .toList();
-        return new Preview(id, draft.Back(), draft.Front(), draft.Example(), draft.PartOfSpeech(),
+        return new Preview(id, draft.Back(), draft.Front(), draft.Example(), draft.Synonyms(), draft.PartOfSpeech(),
                 draft.Translations(), draft.Etymology(), decks);
     }
 }

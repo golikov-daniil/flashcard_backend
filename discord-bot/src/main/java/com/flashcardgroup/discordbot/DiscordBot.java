@@ -176,6 +176,9 @@ public final class DiscordBot {
             content.append(" · ").append(excerpt(preview.partOfSpeech(), 80));
         }
         content.append("\n").append(excerpt(preview.definition(), 900));
+        if (preview.synonyms() != null && !preview.synonyms().isBlank()) {
+            content.append("\n\n**Synonyms**\n").append(excerpt(preview.synonyms(), 350));
+        }
         if (preview.etymology() != null && !preview.etymology().isBlank()) {
             content.append("\n\n**Etymology**\n").append(excerpt(preview.etymology(), 350));
         }

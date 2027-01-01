@@ -136,7 +136,8 @@ class DiscordFlowTest {
                 .andExpect(jsonPath("$.data.flags").value(64));
         DiscordBot.Message preview = message("lookup");
         var wire = json.valueToTree(preview);
-        assertThat(preview.content()).contains(word, "gelangte hindurch", "Sie schlüpfte hinein.", "French: se glissa", "From German schlüpfen");
+        assertThat(preview.content()).contains(word, "gelangte hindurch", "Sie schlüpfte hinein.",
+                "**Synonyms**\nglitt", "French: se glissa", "From German schlüpfen");
         var menu = wire.path("components").path(0).path("components").path(0);
         assertThat(menu.path("options").size()).isEqualTo(25);
         assertThat(menu.path("custom_id").asString()).isEqualTo("save:" + PREVIEW);
@@ -148,7 +149,9 @@ class DiscordFlowTest {
 
         dispatch(component("next", "page:" + PREVIEW + ":1", List.of(), DISCORD_USER), Instant.now())
                 .andExpect(status().isOk()).andExpect(jsonPath("$.type").value(6));
-        var next = json.valueToTree(message("next"));
+        DiscordBot.Message nextMessage = message("next");
+        assertThat(nextMessage.content()).contains("**Synonyms**\nglitt");
+        var next = json.valueToTree(nextMessage);
         assertThat(next.path("components").path(0).path("components").path(0)
                 .path("options").path(0).path("value").asString()).isEqualTo("26");
 
@@ -166,6 +169,7 @@ class DiscordFlowTest {
         assertThat(card.getDeckId()).isEqualTo(26);
         assertThat(card.getBack()).isEqualTo(word);
         assertThat(card.getFront()).isEqualTo(generated.Front());
+        assertThat(card.getSynonyms()).isEqualTo(generated.Synonyms());
         assertThat(card.getEtymology()).isEqualTo(generated.Etymology());
         assertThat(card.getTranslations()).containsExactlyEntriesOf(generated.Translations());
         assertThat(card.getStage()).isEqualTo(1);
@@ -216,7 +220,7 @@ class DiscordFlowTest {
 
         dispatch(command("default", "lookup", List.of(Map.of("name", "word", "value", "Hund"))), Instant.now())
                 .andExpect(status().isOk());
-        assertThat(message("default").content()).contains("ein domestiziertes Tier");
+        assertThat(message("default").content()).contains("ein domestiziertes Tier").doesNotContain("**Synonyms**");
         verify(gemini).lookup("Hund", "word_language", List.of(), null);
     }
 

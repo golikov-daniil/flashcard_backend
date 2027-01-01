@@ -30,7 +30,7 @@ public interface DiscordFlashcards {
 
     record DeckChoice(int id, String name) {}
 
-    record Preview(String id, String word, String definition, String example, String partOfSpeech,
+    record Preview(String id, String word, String definition, String example, String synonyms, String partOfSpeech,
                    Map<String, String> translations, String etymology, List<DeckChoice> decks) {}
 
     final class PreviewSupersededException extends IOException {}
