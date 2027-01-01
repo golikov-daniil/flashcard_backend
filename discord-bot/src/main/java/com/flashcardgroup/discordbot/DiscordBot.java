@@ -91,7 +91,7 @@ public final class DiscordBot {
         if (context.isBlank()) context = null;
         String responseLanguage = option(data, "response-language").strip().toLowerCase(Locale.ROOT);
         if (responseLanguage.isEmpty()) {
-            responseLanguage = "en";
+            responseLanguage = WORD_LANGUAGE;
         }
         if (!WORD_LANGUAGE.equals(responseLanguage) && !LANGUAGES.containsKey(responseLanguage)) {
             return Message.text("Choose a language from the response-language menu.");

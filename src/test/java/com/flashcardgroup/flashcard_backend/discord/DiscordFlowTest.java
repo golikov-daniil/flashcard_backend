@@ -179,7 +179,6 @@ class DiscordFlowTest {
         when(repository.beginTranslationSelection(DISCORD_USER, "dog", "word_language", context))
                 .thenReturn(Optional.of(PREVIEW));
         dispatch(command("languages", "lookup", List.of(Map.of("name", "word", "value", "dog"),
-                Map.of("name", "response-language", "value", "word_language"),
                 Map.of("name", "translate-into", "value", "multiple"),
                 Map.of("name", "context", "value", context))), Instant.now()).andExpect(status().isOk());
         var menu = json.valueToTree(message("languages")).path("components").path(0).path("components").path(0);
@@ -208,17 +207,17 @@ class DiscordFlowTest {
     }
 
     @Test
-    void lookupWithoutLanguageOptionsDefaultsToEnglish() throws Exception {
+    void lookupWithoutLanguageOptionsDefaultsToWordLanguage() throws Exception {
         var reservation = new DiscordRepository.DraftReservation(PREVIEW, USER);
         when(repository.beginDraft(DISCORD_USER)).thenReturn(Optional.of(reservation));
-        when(gemini.lookup("dog", "en", List.of(), null)).thenReturn(
-                new LookupDTO("a domesticated animal", "dog", "", "", "", "", "", "", Map.of(), ""));
+        when(gemini.lookup("Hund", "word_language", List.of(), null)).thenReturn(
+                new LookupDTO("ein domestiziertes Tier", "Hund", "", "", "", "", "", "", Map.of(), ""));
         when(repository.completeDraft(eq(DISCORD_USER), eq(reservation), anyString())).thenReturn(true);
 
-        dispatch(command("default", "lookup", List.of(Map.of("name", "word", "value", "dog"))), Instant.now())
+        dispatch(command("default", "lookup", List.of(Map.of("name", "word", "value", "Hund"))), Instant.now())
                 .andExpect(status().isOk());
-        assertThat(message("default").content()).contains("a domesticated animal");
-        verify(gemini).lookup("dog", "en", List.of(), null);
+        assertThat(message("default").content()).contains("ein domestiziertes Tier");
+        verify(gemini).lookup("Hund", "word_language", List.of(), null);
     }
 
     @Test
