@@ -4,7 +4,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 public record LookupAssessment(
         @JsonProperty("WordCheck") WordCheck wordCheck,
-        @JsonProperty("Confidence") Confidence confidence
+        @JsonProperty("Confidence") Confidence confidence,
+        boolean supported
 ) {
     public record WordCheck(@JsonProperty("Status") String status,
                             @JsonProperty("Suggestion") String suggestion,
@@ -14,6 +15,6 @@ public record LookupAssessment(
                              @JsonProperty("Reason") String reason) {}
 
     public static LookupAssessment unavailable() {
-        return new LookupAssessment(new WordCheck("uncertain", null, "Assessment unavailable."), null);
+        return new LookupAssessment(new WordCheck("uncertain", null, "Assessment unavailable."), null, false);
     }
 }

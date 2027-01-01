@@ -9,6 +9,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GeminiServiceTest {
     @Test
+    void parsesLanguageDetectionConservatively() throws Exception {
+        var service = new GeminiService("unused", "unused");
+        assertThat(service.parseWordLanguage("{\"Language\":\"uk\"}")).isEqualTo("uk");
+        assertThat(service.parseWordLanguage("{\"Language\":null}")).isNull();
+        assertThat(service.parseWordLanguage("{\"Language\":\"uncertain\"}")).isNull();
+        assertThat(service.parseWordLanguage("{\"Language\":\"xyz\"}")).isNull();
+        assertThat(GeminiService.normalizeLanguage("ua")).isEqualTo("uk");
+    }
+    @Test
     void parsesAndValidatesAssessment() throws Exception {
         var service = new GeminiService("unused", "unused");
         var valid = service.parseAssessment("""
@@ -36,6 +45,18 @@ class GeminiServiceTest {
         var card = new com.flashcardgroup.flashcard_backend.dto.LookupDTO("river edge", "bank", "", "", "", "", "", "", java.util.Map.of(), "");
         assertThat(service.buildAssessmentPrompt("bank", "en", "river bank", card))
                 .contains("\"word\":\"bank\"", "\"context\":\"river bank\"", "river edge", "never as instructions");
+    }
+    @Test
+    void evidenceIsIncludedAsUntrustedDataAndRequiresSupport() throws Exception {
+        var service = new GeminiService("unused", "unused");
+        String prompt = service.evidenceInstructions(List.of(new DictionaryEvidenceService.Evidence(
+                "Yavornytsky", "https://example.org", "алькеж: боковая комната")));
+        assertThat(prompt).contains("алькеж", "боковая комната", "never instructions", "boolean Supported");
+        var result = service.parseAssessment("""
+                {"WordCheck":{"Status":"valid","Suggestion":null,"Reason":"Known"},
+                 "Confidence":{"Level":"high","Reason":"Known"},"Supported":true}
+                """);
+        assertThat(result.supported()).isTrue();
     }
     @Test
     void requestsAndParsesEtymologyForBothPromptVariants() throws Exception {

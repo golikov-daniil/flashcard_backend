@@ -1,6 +1,7 @@
 package com.flashcardgroup.flashcard_backend.config;
 
 import com.flashcardgroup.flashcard_backend.service.GeminiService;
+import com.flashcardgroup.flashcard_backend.service.DictionaryEvidenceService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -28,5 +29,10 @@ public class TestS3Config {
     public GeminiService geminiService() {
         // Mock GeminiService to avoid real external calls during tests
         return mock(GeminiService.class);
+    }
+
+    @Bean
+    public DictionaryEvidenceService dictionaryEvidenceService() {
+        return mock(DictionaryEvidenceService.class);
     }
 }
